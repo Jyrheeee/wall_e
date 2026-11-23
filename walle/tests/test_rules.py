@@ -96,6 +96,7 @@ def test_format_number(value, expected):
         ("can you tell me what 5 plus 3 is, please?", "5 + 3"),
         ("what is 2 plus 3 times 4", "2 + 3 * 4"),
         ("5 + 3 =", "5 + 3"),
+        ("what is 5 minus negative 3", "5 - - 3"),
     ],
 )
 def test_extract_math_finds_expression(text, expected):
@@ -120,6 +121,7 @@ def test_extract_math_finds_expression(text, expected):
         "if I have 3 apples and eat 1",
         "3 apples plus 2 apples",
         "small elephant plus 2",
+        "minus negative 3 plus 1",
     ],
 )
 def test_extract_math_leaves_everything_else(text):
@@ -208,6 +210,8 @@ def test_looks_like_math(text, expected):
         ("Scan the room.", [{"type": "look_around"}]),
         ("Let's celebrate!", [{"type": "arms_up"}]),
         ("Hooray!", [{"type": "arms_up"}]),
+        ("Move a little closer.", [{"type": "forward", "value": 1}]),
+        ("Turn left one hundred and twenty degrees.", [{"type": "turn_left", "value": 120}]),
     ],
 )
 def test_parse_command_understands_single_commands(text, actions):
@@ -313,6 +317,11 @@ def test_parse_command_clamps_values(text, action):
         "get out",
         "I said hi",
         "Hooray, we won!",
+        "move a little to the left",
+        "move a little to the right",
+        "move your arm up a little",
+        "go left",
+        "go back to the right",
         "how are you?",
         "what is 12 times 7",
     ],

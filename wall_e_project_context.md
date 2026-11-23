@@ -201,18 +201,18 @@ Anything else gets a spoken reply and no movement. A narrow LLM that picks one a
 |---|---|---|
 | `text_q` (Queue) | main → brain | typed text |
 | `talk` (Event) | main → brain | keyboard push-to-talk: Enter on an empty line toggles it (the GPIO button replaces it in step 9) |
-| `action_q` (Queue) | brain → motion | every action list, `[{"type":"turn_left","value":90}, {"type":"nod"}]` |
+| `action_q` (Queue) | brain → motion | `(command_id, actions)` for commands only, e.g. `(7, [{"type":"turn_left","value":90}, {"type":"nod"}])` |
 | `expr_q` (Queue) | brain → expression | `{"mood":"happy","say":"Hi!"}` and state changes (`listening`, `thinking`, `idle`) |
-| `head_q` (Queue) | motion → vision | head gestures, sent in action order |
+| `head_q` (Queue) | motion → vision; brain → vision | `(command_id, gesture)` in action order; `(None, gesture)` for the nod or head shake of a chat or math answer |
 | `thinking` (Event) | brain → vision | pause tracking during LLM inference |
-| `interrupt` (Event) | brain → motion | new actions replace the current ones |
+| `command_id` (Value) | brain → motion, vision | number of the newest command; motion and vision stop anything older |
 | `estop` (Event) | all | emergency stop / shutdown |
 | `ready_q` (Queue) | all → main | each process reports ready; main reads input only after all four |
 | `fake_distance` (Value) | main → motion | mock ultrasonic distance, typed as `!distance 15` (`!distance` clears) |
 | `expr_q` (Queue) | motion → expression | "Whoa, something is in my way." after an obstacle stop |
 
 - Motion runs each action list in order and waits for each head gesture's length, so "turn left and nod" keeps its order.
-- A reply with actions interrupts the current actions (newest command wins). Chat with no actions doesn't. "I don't know." comes with `shake_head`, so it does interrupt.
+- Each command gets the next `command_id`. Motion and vision stop as soon as the number moves on, so "stop" works even when sent right after another command, and it also cuts short a head gesture. Chat and math answers don't get a number: their nod or head shake goes straight to vision and never stops a drive.
 
 ### Brain state machine
 `IDLE → LISTENING (button held, recording) → TRANSCRIBING (thinking.set() while whisper runs) → THINKING (thinking.set(), LLM call; skipped when rules answer) → ACTING (say → expression, actions → motion) → IDLE`
@@ -291,7 +291,8 @@ sudo systemctl enable --now walle-llm walle     # run at boot
 
 - `deploy/setup_pi.sh` is safe to rerun. It never runs `apt full-upgrade` (that could replace the lab kernel) and installs the services without enabling them.
 - `deploy/walle-llm.service`: llama-server on 127.0.0.1:8080 (`-t 4 -c 1024 -np 1`).
-- `deploy/walle.service`: `python3 -m walle.main` as user `pi` in `/home/pi/wall_e`, with `WALLE_MOCK=motors,servos,ultrasonic` until those are wired and `WALLE_DISPLAY=framebuffer`. It detaches the console from the PiTFT (`vtcon1/bind`) while running. An e-stop exits cleanly and stays stopped; a crash restarts it.
+- `deploy/walle.service`: `python3 -m walle.main` as user `pi` in `/home/pi/wall_e`, with `WALLE_MOCK=motors,servos,ultrasonic` until those are wired and `WALLE_DISPLAY=framebuffer`. It detaches the console from the PiTFT (`vtcon1/bind`) while running. `KillMode=mixed` sends SIGTERM to main only, so the children stop the motors and center the servos before exiting. An e-stop, quit, or SIGTERM exits 0 and stays stopped; a crashed process or a startup timeout exits 1, and systemd restarts it.
+- `setup_pi.sh` fills in the real user, home, and repo path when it installs the unit files.
 - `WALLE_MOCK` takes `all` (default), `none`, or a list of `motors`, `servos`, `buttons`, `ultrasonic`.
 - Close the VS Code remote session when running the robot; it uses ~500MB.
 

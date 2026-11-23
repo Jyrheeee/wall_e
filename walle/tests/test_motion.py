@@ -148,7 +148,7 @@ def run_with_obstacle(actions, distances):
     clock = FakeClock()
     motors, arms = FakeMotors(), FakeArms()
     guard = ObstacleGuard(FakeSensor(distances), clock)
-    result = run_plan(plan_actions(actions), motors, arms, lambda g: None, lambda: False, guard, sleep=clock.sleep)
+    result = run_plan(plan_actions(actions), motors, arms, lambda g: None, lambda: False, guard, sleep=clock.sleep, clock=clock)
     return result, motors, clock
 
 
@@ -180,7 +180,7 @@ def test_interrupt_wins_over_obstacle_check():
     clock = FakeClock()
     guard = ObstacleGuard(FakeSensor([5] * 100), clock)
     result = run_plan(plan_actions([{"type": "forward", "value": 3}]), FakeMotors(), FakeArms(),
-                      lambda g: None, lambda: True, guard, sleep=clock.sleep)
+                      lambda g: None, lambda: True, guard, sleep=clock.sleep, clock=clock)
     assert result == STOPPED
 
 

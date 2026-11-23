@@ -30,7 +30,7 @@ Laptop downloads (not in git): whisper.cpp Windows binaries in `tools/whisper/` 
 - **One owner per hardware.** Vision owns the head servos; motion owns the wheels and arm servos. Other processes send requests through queues.
 - **Initialize the PCA9685 once, in `main.py`.** Processes write only to their own channels and never re-initialize the board.
 - **Every process loop checks `estop`.** On exit, a process stops its motors, centers its servos, and releases GPIO.
-- **Motion runs every action list in order.** Brain sends all actions to motion, and motion forwards head gestures to vision, so "turn left and nod" keeps its order. A new action list interrupts the current one; chat with no actions doesn't.
+- **Motion runs every command's actions in order.** Brain numbers each command (`command_id`) and sends it to motion, which forwards head gestures to vision, so "turn left and nod" keeps its order. Motion and vision stop anything older than the newest number. Chat and math answers aren't commands: their nod or head shake goes straight to vision and never interrupts motion.
 - **Main reads input only after every process reports ready.** On Windows, a pending read on the inherited stdin pipe blocks child processes from starting.
 - **Poll shared events with `is_set()`; never block in `Event.wait()`.** If a process dies while waiting on a multiprocessing Event, every later `set()` from another process hangs. Children watch main and set `estop` if it dies.
 

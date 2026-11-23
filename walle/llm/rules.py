@@ -81,6 +81,7 @@ FORWARD_WORDS = frozenset({"forward", "forwards", "ahead"})
 SECOND_UNITS = frozenset({"second", "seconds"})
 DEGREE_UNITS = frozenset({"degree", "degrees"})
 AMOUNT_WORDS = frozenset({"for", "about", "a", "little", "bit"}) | SECOND_UNITS | DEGREE_UNITS
+PLAIN_MOVE_WORDS = frozenset({"move", "a", "little", "bit", "closer"})
 
 _ROBOT_NAME = re.compile(r"\bwall[- ]e\b")
 _TOKEN = re.compile(r"\d*\.?\d+|[a-z']+|[+\-*/×÷=]")
@@ -91,6 +92,10 @@ _COMPOUND_NUMBER = re.compile(
 )
 _CLAUSE_SEPARATOR = re.compile(r"(\band then\b|\bafter that\b|\bthen\b|\band\b|,)")
 _POLITE_OPENING = re.compile(r"^\s*(?:i want you to|i'd like you to|i would like you to)\b")
+# "one hundred and twenty": this "and" is part of the number, not a new clause.
+_NUMBER_AND = re.compile(
+    rf"\b(hundred|thousand|million) and (?=(?:{'|'.join([*UNITS, *TENS])})\b)"
+)
 
 _BINARY_OPERATORS = {
     ast.Add: operator.add,
@@ -258,13 +263,17 @@ def extract_math(text):
     parts = []
     operator_count = 0
     expect_number = True
+    unary_minus = False
     for token in tokens[start:end]:
         if expect_number:
             if token.kind == "num":
                 parts.append(token.value)
                 expect_number = False
-            elif token == _Token("op", "-") and (not parts or parts[-1] != "-"):
+                unary_minus = False
+            # One minus sign before a number is fine ("5 minus negative 3"); two in a row isn't.
+            elif token == _Token("op", "-") and not unary_minus:
                 parts.append("-")
+                unary_minus = True
             else:
                 return None
         elif token.kind == "op":
@@ -340,10 +349,15 @@ def _parse_turn(tokens, words, is_little):
 
 
 def _parse_drive(tokens, words, is_little):
+    # "move a little to the left" or "go right" isn't a drive the rules understand.
+    if "left" in words or "right" in words:
+        return None
     if BACKWARD_WORDS.intersection(words):
         direction = "backward"
-    elif FORWARD_WORDS.intersection(words) or (words[0] == "move" and is_little):
+    elif FORWARD_WORDS.intersection(words):
         direction = "forward"
+    elif words[0] == "move" and is_little and set(words) <= PLAIN_MOVE_WORDS:
+        direction = "forward"  # plain "move a little", but not "move your arm up a little"
     else:
         return None
     default = LITTLE_SECONDS if is_little else DEFAULT_SECONDS
@@ -416,7 +430,7 @@ def _is_amount_clause(clause):
 
 def parse_command(text):
     """Return actions if every part of the text is a known command, otherwise None."""
-    text = _POLITE_OPENING.sub("", _normalize(text))
+    text = _NUMBER_AND.sub(r"\1 ", _POLITE_OPENING.sub("", _normalize(text)))
     pieces = _CLAUSE_SEPARATOR.split(text)  # clauses at even indexes, separators at odd ones
     actions = []
     clauses = []

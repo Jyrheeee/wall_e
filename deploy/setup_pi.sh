@@ -33,6 +33,9 @@ sudo apt update
 sudo apt install -y espeak-ng python3-opencv opencv-data python3-requests python3-smbus2 \
     python3-numpy python3-pygame python3-picamera2 python3-pytest alsa-utils wget \
     git cmake build-essential libcurl4-openssl-dev
+# The drivers import RPi.GPIO. On recent Raspberry Pi OS it's rpi-lgpio; install it only if missing,
+# so an existing install from the lab setup stays as it is.
+python3 -c "import RPi.GPIO" 2>/dev/null || sudo apt install -y python3-rpi-lgpio
 
 step "llama.cpp"
 [ -d "$HOME/llama.cpp" ] || git clone --depth 1 https://github.com/ggml-org/llama.cpp "$HOME/llama.cpp"
@@ -48,7 +51,13 @@ download "$LLM_URL" "$MODELS/$LLM_MODEL"
 download "$WHISPER_URL" "$MODELS/$WHISPER_MODEL"
 
 step "systemd services (installed, not enabled)"
-sudo install -m 644 "$REPO/deploy/walle-llm.service" "$REPO/deploy/walle.service" /etc/systemd/system/
+# The unit files are written for user pi with the repo at /home/pi/wall_e; fill in the real ones.
+for unit in walle-llm.service walle.service; do
+    sed -e "s#/home/pi/wall_e#$REPO#g" -e "s#/home/pi#$HOME#g" -e "s#^User=pi\$#User=$(id -un)#" \
+        "$REPO/deploy/$unit" > "/tmp/$unit"
+    sudo install -m 644 "/tmp/$unit" /etc/systemd/system/
+    rm "/tmp/$unit"
+done
 sudo systemctl daemon-reload
 
 step "Disk space after"

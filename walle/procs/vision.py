@@ -15,6 +15,11 @@ from walle.tracking import FaceDetector, HeadTracker, TrackingStats
 log = logging.getLogger(__name__)
 
 
+def is_current(command, latest_command):
+    """Gestures from commands stop when a newer command arrives. Chat gestures (None) always play."""
+    return command is None or command == latest_command
+
+
 def _open_tracking():
     """Return (camera, detector), or None when tracking is off or the camera can't open."""
     try:
@@ -42,10 +47,17 @@ def run(channels):
         while not channels.estop.is_set():
             tracking_now = tracking is not None and not channels.thinking.is_set()
             # When tracking, the camera read paces the loop, so don't also wait for gestures.
-            gesture = get_message(channels.head_q, timeout=0 if tracking_now else config.TICK_SECONDS)
-            if gesture is not None:
-                play_keyframes(head, config.HEAD_GESTURES[gesture], channels.estop.is_set)
-                mode = "gesture"
+            message = get_message(channels.head_q, timeout=0 if tracking_now else config.TICK_SECONDS)
+            if message is not None:
+                command, gesture = message
+
+                def gesture_stopped():
+                    return channels.estop.is_set() or not is_current(command, channels.command_id.value)
+
+                # A gesture from a command that was replaced (by "stop", say) is skipped or cut short.
+                if not gesture_stopped():
+                    play_keyframes(head, config.HEAD_GESTURES[gesture], gesture_stopped)
+                    mode = "gesture"
                 continue
             # Tracking pauses while the LLM or whisper runs, and the head shows a thinking pose instead.
             if channels.thinking.is_set():

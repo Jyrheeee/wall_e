@@ -8,11 +8,11 @@ from typing import Any
 class Channels:
     text_q: Any  # main → brain: typed text
     talk: Any  # main → brain: keyboard push-to-talk, set while "held" (Enter on an empty line toggles it)
-    action_q: Any  # brain → motion: a list of actions to run in order
+    action_q: Any  # brain → motion: (command_id, actions to run in order)
     expr_q: Any  # brain → expression: {"state": ...} or {"say": ..., "mood": ...}
-    head_q: Any  # motion → vision: head gesture names, in action order
+    head_q: Any  # motion → vision: (command_id, gesture), in action order; brain → vision: (None, gesture) for chat
     thinking: Any  # set by brain while the LLM runs; vision pauses tracking
-    interrupt: Any  # set by brain when new actions replace the current ones
+    command_id: Any  # brain → motion, vision: number of the newest command; older ones stop
     estop: Any  # emergency stop and shutdown, for every process
     ready_q: Any  # each process → main: its name, once its hardware is ready
     fake_distance: Any  # main → motion: mock ultrasonic distance in cm, set with "!distance"; negative = clear
@@ -29,6 +29,6 @@ def create_channels(context):
         expr_q=context.Queue(),
         head_q=context.Queue(),
         thinking=context.Event(),
-        interrupt=context.Event(),
+        command_id=context.Value("i", 0),
         estop=context.Event(),
     )

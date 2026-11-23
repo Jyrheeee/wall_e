@@ -136,7 +136,7 @@ def _drives_forward(step):
     return isinstance(step, Wheels) and step.left > 0 and step.right > 0
 
 
-def run_plan(steps, motors, arms, send_head, should_stop, obstacle=None, sleep=time.sleep):
+def run_plan(steps, motors, arms, send_head, should_stop, obstacle=None, sleep=time.sleep, clock=time.monotonic):
     """Run steps in order. Returns DONE, STOPPED (interrupt or e-stop), or BLOCKED (obstacle ahead).
 
     Always ends with the wheels stopped and the arms at rest.
@@ -165,7 +165,7 @@ def run_plan(steps, motors, arms, send_head, should_stop, obstacle=None, sleep=t
                     return True
                 return False
 
-            if not wait(step.seconds, stop_or_obstacle, sleep):
+            if not wait(step.seconds, stop_or_obstacle, sleep, clock=clock):
                 return BLOCKED if hit else STOPPED
         return DONE
     finally:
@@ -173,45 +173,58 @@ def run_plan(steps, motors, arms, send_head, should_stop, obstacle=None, sleep=t
         arms.rest()
 
 
-def _newest_actions(action_q, actions):
-    """Skip commands that were replaced before they started."""
-    while True:
-        newer = get_message(action_q, timeout=0)
-        if newer is None:
-            return actions
-        actions = newer
+def latest_command(message, get_next, latest_id, stopped):
+    """Skip commands that were replaced before they started.
+
+    Brain numbers each command before putting it in the queue, so when the number has moved
+    on, a newer command is still on its way through the queue: wait for it.
+    """
+    command, actions = message
+    while command != latest_id() and not stopped():
+        newer = get_next()
+        if newer is not None:
+            command, actions = newer
+    return command, actions
 
 
 def run(channels):
     setup_child(channels)
-    motors = open_motors()
-    arms = ServoGroup(config.ARM_SERVOS)
-    arms.rest()
-    sensor = open_ultrasonic(channels)
-    obstacle = ObstacleGuard(sensor)
+    motors = arms = sensor = None
 
-    def should_stop():
-        return channels.estop.is_set() or channels.interrupt.is_set()
-
-    report_ready(channels, "motion")
     try:
+        # Open inside the try, so devices already opened are released if a later one fails.
+        motors = open_motors()
+        arms = ServoGroup(config.ARM_SERVOS)
+        arms.rest()
+        sensor = open_ultrasonic(channels)
+        obstacle = ObstacleGuard(sensor)
+        report_ready(channels, "motion")
         while not channels.estop.is_set():
-            actions = get_message(channels.action_q)
-            if actions is None:
+            message = get_message(channels.action_q)
+            if message is None:
                 continue
-            channels.interrupt.clear()
-            actions = _newest_actions(channels.action_q, actions)
+            command, actions = latest_command(
+                message, lambda: get_message(channels.action_q), lambda: channels.command_id.value,
+                channels.estop.is_set,
+            )
+
+            def should_stop():
+                return channels.estop.is_set() or channels.command_id.value != command
+
+            def send_head(gesture):
+                channels.head_q.put((command, gesture))
+
             log.info("running %s", [action["type"] for action in actions])
-            result = run_plan(plan_actions(actions), motors, arms, channels.head_q.put, should_stop, obstacle)
+            result = run_plan(plan_actions(actions), motors, arms, send_head, should_stop, obstacle)
             if result == STOPPED:
                 log.info("actions stopped early")
             elif result == BLOCKED:
                 log.info("stopped for an obstacle at %.0f cm", obstacle.distance)
                 channels.expr_q.put({"say": OBSTACLE_SAY, "mood": "curious"})
     finally:
-        motors.close()
-        arms.close()
-        sensor.close()
+        for device in (motors, arms, sensor):
+            if device is not None:
+                device.close()
         channels.head_q.cancel_join_thread()
         channels.expr_q.cancel_join_thread()
         log.info("motion stopped")

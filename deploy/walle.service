@@ -16,6 +16,9 @@ ExecStartPre=-+/bin/sh -c 'echo 0 > /sys/class/vtconsole/vtcon1/bind'
 ExecStart=/usr/bin/python3 -m walle.main
 ExecStopPost=-+/bin/sh -c 'echo 1 > /sys/class/vtconsole/vtcon1/bind'
 StandardInput=null
+# Send SIGTERM to main only. Main sets estop, and each child stops its motors and servos
+# before exiting. The default (control-group) would kill the children before they clean up.
+KillMode=mixed
 KillSignal=SIGTERM
 TimeoutStopSec=20
 # An e-stop exits cleanly and stays stopped. A crash restarts the robot.

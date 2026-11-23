@@ -53,22 +53,28 @@ def get_message(message_queue, timeout=config.TICK_SECONDS):
         return None
 
 
-def wait(seconds, should_stop, sleep=time.sleep, tick=config.TICK_SECONDS):
-    """Wait in short ticks. Returns False as soon as should_stop() is true."""
-    remaining = seconds
-    while remaining > 0:
+def wait(seconds, should_stop, sleep=time.sleep, tick=config.TICK_SECONDS, clock=time.monotonic):
+    """Wait until `seconds` have passed, checking should_stop() every tick.
+
+    Returns False as soon as should_stop() is true. Timing follows the clock, not the sum of
+    the sleeps, so it stays right when should_stop() itself takes time (an ultrasonic reading
+    can wait up to 30 ms for its echo).
+    """
+    deadline = clock() + seconds
+    while True:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
         if should_stop():
             return False
-        step = min(tick, remaining)
-        sleep(step)
-        remaining -= step
+        sleep(min(tick, remaining))
     return not should_stop()
 
 
-def play_keyframes(servos, frames, should_stop, sleep=time.sleep):
+def play_keyframes(servos, frames, should_stop, sleep=time.sleep, clock=time.monotonic):
     """Move through (angles, seconds) frames. Returns False if stopped early."""
     for angles, seconds in frames:
         servos.move(angles)
-        if not wait(seconds, should_stop, sleep):
+        if not wait(seconds, should_stop, sleep, clock=clock):
             return False
     return True

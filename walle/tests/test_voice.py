@@ -9,7 +9,7 @@ import pytest
 from walle import config, stt
 from walle.hw.audio import ArecordMicrophone, FileMicrophone
 from walle.hw.buttons import KeyboardButton
-from walle.procs.brain import NOT_HEARD_SAY, handle_voice, record_while_pressed, transcribe_speech
+from walle.procs.brain import NOT_HEARD_SAY, PressDetector, handle_voice, record_while_pressed, transcribe_speech
 from walle.stt import WhisperTranscriber, audio_rms, clean_transcript, is_speech
 
 
@@ -213,6 +213,67 @@ def test_record_stops_at_the_time_limit_and_releases_the_button():
     assert not talk.is_set()
 
 
+class BrokenMicrophone:
+    def start(self):
+        raise OSError("no input device")
+
+    def stop(self):
+        raise AssertionError("stop() shouldn't run when start() failed")
+
+
+def test_record_still_releases_the_button_when_the_mic_fails():
+    talk = threading.Event()
+    talk.set()
+    with pytest.raises(OSError):
+        record_while_pressed(KeyboardButton(talk), BrokenMicrophone(), lambda: False)
+    assert not talk.is_set()
+
+
+def test_voice_turn_survives_a_broken_microphone():
+    talk = threading.Event()
+    expressions = []
+    voice = (KeyboardButton(talk), BrokenMicrophone(), FakeTranscriber("Stop."))
+    reply = handle_voice(voice, FakeBrain(), expressions.append, print, print, threading.Event(), lambda: False)
+    assert reply is None
+    assert expressions[-2:] == [{"say": NOT_HEARD_SAY, "mood": "neutral"}, {"state": "idle"}]
+
+
+class StuckArecord(FakeArecord):
+    """Ignores SIGTERM, so it only stops when killed."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.killed = False
+
+    def wait(self, timeout=None):
+        if not self.killed and timeout is not None:
+            raise subprocess.TimeoutExpired("arecord", timeout)
+        return 0
+
+    def kill(self):
+        self.killed = True
+
+
+def test_arecord_microphone_kills_a_stuck_arecord():
+    started = []
+
+    def popen(command, **kwargs):
+        started.append(StuckArecord(command, **kwargs))
+        return started[-1]
+
+    microphone = ArecordMicrophone("plughw:CARD=Device,DEV=0", popen=popen)
+    microphone.start()
+    assert microphone.stop() == tone(0.5)
+    assert started[0].killed
+
+
+def test_press_detector_starts_one_recording_per_press():
+    presses = PressDetector()
+    # Held through a recording that hit the time limit: only the first reading starts one.
+    readings = [False, True, True, True, False, True, False]
+    assert [presses.new_press(pressed) for pressed in readings] == [False, True, False, False, False, True, False]
+
+
 def test_record_stops_on_emergency_stop():
     talk = threading.Event()
     talk.set()
@@ -262,7 +323,8 @@ def voice_turn(audio, text):
     expressions, actions = [], []
     # The button is released at once, as if the user let go immediately.
     talk.clear()
-    reply = handle_voice(voice, FakeBrain(), expressions.append, actions.append, threading.Event(), lambda: False)
+    reply = handle_voice(voice, FakeBrain(), expressions.append, actions.append, actions.append,
+                         threading.Event(), lambda: False)
     return reply, expressions, actions
 
 

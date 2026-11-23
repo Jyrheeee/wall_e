@@ -97,6 +97,14 @@ def test_command_flows_through_all_processes_and_estop_stops_them():
     robot.expect("running ['stop']", 1)
     robot.expect("wheels left=+0.00 right=+0.00", 1)
 
+    # Two commands sent together: "stop" must still cut the drive short.
+    robot.send("go forward 5 seconds\nstop")
+    robot.expect("running ['stop']", 3)
+    start = len(robot.lines)
+    robot.expect("heard 'stop'", 3)
+    time.sleep(1)
+    assert not any("wheels left=+0.60" in line for line in robot.lines[start:]), "".join(robot.lines)
+
     robot.send("turn left and dance")
     robot.expect("wheels left=-0.60 right=+0.60", 15)
     robot.expect("running ['turn_left', 'dance']", 5)
@@ -126,6 +134,20 @@ def test_ultrasonic_stops_forward_driving_near_an_obstacle():
     assert "servo right_shoulder=160" not in output[first_drive:obstacle]  # the wave was cancelled
     assert output.count("stopped for an obstacle") == 1
     assert_clean_shutdown(output)
+
+
+def test_a_crashed_process_stops_everything_with_a_failure_code():
+    # An invalid display setting makes the expression process fail at startup.
+    robot = Robot(WALLE_DISPLAY="bogus")
+    try:
+        assert robot.process.wait(timeout=60) == 1
+    finally:
+        if robot.process.poll() is None:
+            robot.process.kill()
+    output = "".join(robot.lines)
+    assert "expression stopped unexpectedly" in output
+    for name in ("brain", "motion", "vision"):
+        assert f"{name} stopped" in output
 
 
 def test_spoken_command_flows_from_push_to_talk_to_motion(tmp_path):

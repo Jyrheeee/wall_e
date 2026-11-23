@@ -24,11 +24,17 @@ def is_mock(device):
     return device in MOCK_DEVICES
 
 
-# Display: "window" (laptop), "framebuffer" (PiTFT on the Pi), or "log" (tests, headless).
-DISPLAY = os.environ.get("WALLE_DISPLAY", "framebuffer" if sys.platform.startswith("linux") else "window")
 PITFT_SIZE = (320, 240)
 # The Pi's DRM driver (ili9341drmfb) exposes the 2.8" capacitive PiTFT as fb0, RGB565.
 PITFT_FRAMEBUFFER = os.environ.get("WALLE_FRAMEBUFFER", "/dev/fb0")
+# Display: "window" (laptop), "framebuffer" (PiTFT on the Pi), or "log" (tests, headless).
+# Linux defaults to the framebuffer only without a desktop session, as on the Pi's console or SSH.
+_has_desktop = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+_default_display = (
+    "framebuffer" if sys.platform.startswith("linux") and not _has_desktop and os.path.exists(PITFT_FRAMEBUFFER)
+    else "window"
+)
+DISPLAY = os.environ.get("WALLE_DISPLAY", _default_display)
 # The console is mapped to the PiTFT (fbcon=map:10), so redraw now and then to cover its text.
 PITFT_REDRAW_SECONDS = 1.0
 WINDOW_SCALE = 2

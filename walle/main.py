@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 
+from walle import config
 from walle.channels import create_channels
 from walle.hw.buttons import open_estop_button
 from walle.hw.servos import init_board
@@ -33,12 +34,13 @@ def _raise_keyboard_interrupt(signum, frame):
     raise KeyboardInterrupt
 
 
-def _watch_processes(processes, estop):
+def _watch_processes(processes, estop, crashed):
     """If any process dies, stop everything so the robot doesn't keep half-running."""
     while not estop.is_set():
         for process in processes:
             if not process.is_alive():
                 log.error("%s stopped unexpectedly (exit %s); stopping everything", process.name, process.exitcode)
+                crashed.set()
                 estop.set()
                 return
         time.sleep(0.5)
@@ -63,9 +65,25 @@ def _wait_until_ready(channels):
     return not waiting
 
 
+def toggle_talk(talk, talking):
+    """Keyboard push-to-talk: the first empty line "presses" the button, the next releases it.
+
+    The toggle follows what the user pressed, not the event: when a recording ends at its time
+    limit, brain clears the event, and the user's next Enter must still count as the release.
+    Returns the new state.
+    """
+    talking = not talking
+    if talking:
+        talk.set()
+    else:
+        talk.clear()
+    return talking
+
+
 def _read_keyboard(channels):
     """Read typed commands until "quit" (which sets estop) or the end of input (which doesn't)."""
     print('Type a command, press Enter on an empty line to start or stop talking, or type "quit".', flush=True)
+    talking = False
     while not channels.estop.is_set():
         line = sys.stdin.readline()
         if not line:
@@ -77,11 +95,7 @@ def _read_keyboard(channels):
         if channels.estop.is_set():
             return
         if not text:
-            # Keyboard push-to-talk: the first empty line "presses" the button, the next releases it.
-            if channels.talk.is_set():
-                channels.talk.clear()
-            else:
-                channels.talk.set()
+            talking = toggle_talk(channels.talk, talking)
             continue
         if text.startswith("!distance"):
             _set_fake_distance(channels, text)
@@ -91,6 +105,9 @@ def _read_keyboard(channels):
 
 def _set_fake_distance(channels, text):
     """"!distance 15" puts an obstacle 15 cm ahead of the mock ultrasonic sensor; "!distance" clears it."""
+    if not config.is_mock("ultrasonic"):
+        print("!distance only works with the mock sensor; the real HC-SR04 is in use.", flush=True)
+        return
     value = text[len("!distance"):].strip()
     try:
         channels.fake_distance.value = float(value) if value else -1.0
@@ -112,6 +129,8 @@ def _shutdown(processes, channels):
 
 
 def main():
+    """Run the robot. Returns 0 after e-stop, quit, or SIGTERM, and 1 if a process crashed
+    or didn't start, so systemd's Restart=on-failure restarts only real failures."""
     setup_logging()
     # Windows only supports spawn. Using it on Linux too keeps both platforms the same.
     context = multiprocessing.get_context("spawn")
@@ -122,11 +141,15 @@ def main():
     for process in processes:
         process.start()
     signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
-    threading.Thread(target=_watch_processes, args=(processes, channels.estop), daemon=True).start()
+    crashed = threading.Event()
+    threading.Thread(target=_watch_processes, args=(processes, channels.estop, crashed), daemon=True).start()
 
     estop_button = None
+    failed_to_start = False
     try:
-        if _wait_until_ready(channels):
+        ready = _wait_until_ready(channels)
+        failed_to_start = not ready and not channels.estop.is_set()
+        if ready:
             estop_button = open_estop_button(channels.estop)
             threading.Thread(target=_read_keyboard, args=(channels,), daemon=True).start()
             # Poll instead of estop.wait(): a process killed while waiting on a shared Event
@@ -141,7 +164,8 @@ def main():
         if estop_button is not None:
             estop_button.close()
     log.info("all processes stopped")
+    return 1 if crashed.is_set() or failed_to_start else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

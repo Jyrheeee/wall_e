@@ -124,8 +124,13 @@ class ArecordMicrophone:
 
     def stop(self):
         self._process.terminate()
+        try:
+            self._process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            # A stalled USB mic can leave arecord ignoring SIGTERM; don't let that crash the brain.
+            self._process.kill()
+            self._process.wait()
         self._reader.join(timeout=2)
-        self._process.wait(timeout=2)
         return b"".join(self._chunks)
 
 
