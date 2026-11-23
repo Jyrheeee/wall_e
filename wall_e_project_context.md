@@ -208,6 +208,8 @@ Anything else gets a spoken reply and no movement. A narrow LLM that picks one a
 | `interrupt` (Event) | brain → motion | new actions replace the current ones |
 | `estop` (Event) | all | emergency stop / shutdown |
 | `ready_q` (Queue) | all → main | each process reports ready; main reads input only after all four |
+| `fake_distance` (Value) | main → motion | mock ultrasonic distance, typed as `!distance 15` (`!distance` clears) |
+| `expr_q` (Queue) | motion → expression | "Whoa, something is in my way." after an obstacle stop |
 
 - Motion runs each action list in order and waits for each head gesture's length, so "turn left and nod" keeps its order.
 - A reply with actions interrupts the current actions (newest command wins). Chat with no actions doesn't. "I don't know." comes with `shake_head`, so it does interrupt.
@@ -239,6 +241,7 @@ Transcribing also shows the question mark. A mood shows from the reply until the
 
 ### Folder structure
 ```
+deploy/                  # setup_pi.sh, walle-llm.service, walle.service
 walle/
 ├── main.py              # start processes, wait until ready, keyboard input, shutdown
 ├── config.py            # MOCK flag, timing, servo channels/limits, gesture keyframes, LLM settings
@@ -249,7 +252,7 @@ walle/
 │   ├── common.py        # logging, ready report, wait/keyframe helpers
 │   ├── brain.py         # handle_text(): rules / LLM → expression + motion
 │   ├── expression.py    # Face: state and mood → PiTFT symbol; speech
-│   ├── motion.py        # plan_actions(), run_plan(): wheels, arms, head gestures in order
+│   ├── motion.py        # plan_actions(), run_plan(), dance_steps(), ObstacleGuard
 │   └── vision.py        # head gestures > thinking pose > face tracking, fps log
 ├── hw/                  # mock versions now; real drivers in step 9
 │   ├── motor.py  servos.py            # mock now (WALLE_MOCK)
@@ -257,7 +260,8 @@ walle/
 │   ├── audio.py     # espeak-ng speech (WALLE_SPEECH); microphone: arecord, sounddevice, file, none (WALLE_MIC_BACKEND)
 │   ├── buttons.py   # push-to-talk: keyboard now, PiTFT GPIO in step 9
 │   ├── camera.py    # grayscale 320x240 frames: picamera2 (Pi), OpenCV webcam (laptop), none (WALLE_CAMERA)
-│   └── (ultrasonic.py later)
+│   ├── gpio.py      # loads RPi.GPIO (rpi-lgpio) in BCM mode
+│   └── ultrasonic.py # HC-SR04: mock reads fake_distance, or the real sensor
 ├── llm/
 │   ├── rules.py         # commands, plain arithmetic, safe_eval(), quick_reply()
 │   ├── walle_brain.py   # WalleBrain.ask(), build_prompt(), LLM calls
@@ -269,35 +273,27 @@ walle/
     ├── commands_varied.json    # 40 varied phrasings and must-not-move sentences
     ├── eval_llm.py             # accuracy + latency scoring (typed text)
     ├── eval_voice.py           # same tests spoken by espeak-ng and transcribed by whisper
-    └── test_rules.py  test_ask.py
+    └── test_*.py               # 400+ pytest tests, including drivers against fake GPIO and I2C
 ```
 
 ---
 
-## 9. Pi 4 setup (key commands)
+## 9. Pi 4 setup
 
 ```bash
-sudo apt install -y git cmake build-essential libcurl4-openssl-dev python3-pip python3-venv \
-  alsa-utils espeak-ng python3-opencv opencv-data python3-picamera2
-
-# llama.cpp
-git clone https://github.com/ggml-org/llama.cpp && cd llama.cpp
-cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j2   # -j2 to avoid running out of memory on 2GB
-mkdir -p ~/models && cd ~/models
-wget https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
-~/llama.cpp/build/bin/llama-bench -m ~/models/qwen2.5-0.5b-instruct-q4_k_m.gguf -t 4 -p 128 -n 32
-~/llama.cpp/build/bin/llama-server -m ~/models/qwen2.5-0.5b-instruct-q4_k_m.gguf -t 4 -c 1024 -np 1 --host 127.0.0.1 --port 8080
-
-# whisper.cpp
-git clone https://github.com/ggml-org/whisper.cpp && cd whisper.cpp
-cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j2
-sh ./models/download-ggml-model.sh tiny.en
-arecord -D plughw:1,0 -f S16_LE -r 16000 -c 1 -d 4 cmd.wav       # card number from `arecord -l`
-./build/bin/whisper-cli -m models/ggml-tiny.en.bin -f cmd.wav -t 4 -nt
-
-# TTS
-espeak-ng -v en-us -p 70 -s 150 --stdout "Hi! I am WALL-E." | aplay -D plughw:2,0   # card from `aplay -l`
+git clone <repo> ~/wall_e && cd ~/wall_e
+bash deploy/setup_pi.sh          # apt packages, llama.cpp, whisper.cpp (-j2), models, systemd units
+python3 -m pytest walle/tests -q
+sudo systemctl start walle-llm
+WALLE_MOCK=all python3 -m walle.main            # keyboard push-to-talk over SSH
+sudo systemctl enable --now walle-llm walle     # run at boot
 ```
+
+- `deploy/setup_pi.sh` is safe to rerun. It never runs `apt full-upgrade` (that could replace the lab kernel) and installs the services without enabling them.
+- `deploy/walle-llm.service`: llama-server on 127.0.0.1:8080 (`-t 4 -c 1024 -np 1`).
+- `deploy/walle.service`: `python3 -m walle.main` as user `pi` in `/home/pi/wall_e`, with `WALLE_MOCK=motors,servos,ultrasonic` until those are wired and `WALLE_DISPLAY=framebuffer`. It detaches the console from the PiTFT (`vtcon1/bind`) while running. An e-stop exits cleanly and stays stopped; a crash restarts it.
+- `WALLE_MOCK` takes `all` (default), `none`, or a list of `motors`, `servos`, `buttons`, `ultrasonic`.
+- Close the VS Code remote session when running the robot; it uses ~500MB.
 
 ---
 
@@ -307,7 +303,7 @@ espeak-ng -v en-us -p 70 -s 150 --stdout "Hi! I am WALL-E." | aplay -D plughw:2,
 - Topic, features, action list, architecture, model choice, and parts list are decided.
 - Parts are being ordered by the teammate.
 - No Pi is available right now, so the goal is to finish as much software as possible on the laptop (Windows) using mock hardware.
-- Laptop environment is ready: git repo, `.venv`, llama.cpp, and the 0.5B and 1.5B models in `models/`. Steps 1-7 are done on the laptop: text understanding, the 4-process skeleton with mock motors and servos (`python -m walle.main`), expression (PiTFT symbols and espeak-ng speech), voice input (keyboard push-to-talk, whisper tiny.en), and face tracking (Haar + proportional head control, webcam).
+- Laptop environment is ready: git repo, `.venv`, llama.cpp, and the 0.5B and 1.5B models in `models/`. Steps 1-9 are done on the laptop (drivers are tested against fake GPIO and I2C, not real hardware): text understanding, the 4-process skeleton with mock motors and servos (`python -m walle.main`), expression (PiTFT symbols and espeak-ng speech), voice input (keyboard push-to-talk, whisper tiny.en), face tracking (Haar + proportional head control, webcam), and motion (dance, ultrasonic stop).
 
 ### Software development order
 1. Environment (done)
@@ -317,8 +313,16 @@ espeak-ng -v en-us -p 70 -s 150 --stdout "Hi! I am WALL-E." | aplay -D plughw:2,
 5. Expression: pygame symbols for the body PiTFT (a laptop window during development) and espeak-ng speech (done)
 6. Voice input: `audio.py`, whisper.cpp, brain state machine (done on the laptop). With espeak-ng's robotic voice as input: 73% on the main 30 commands and 80% on the varied 40 (typed: 97% and 98%). Whisper takes ~0.8 s on the laptop.
 7. Face tracking: tracking math, head gestures, pause while thinking (done on the laptop). Laptop webcam: 28 fps, Haar 3.9 ms per 320x240 frame. The laptop webcam doesn't move with the head, so the loop can't close there; check on the robot.
-8. Motion: action queue, dance, ultrasonic stop (fake distance values)
-9. Real `hw/` drivers, systemd services, Pi setup script (import check only until a Pi is available)
+8. Motion: action queue, dance, ultrasonic stop (done on the laptop with fake distances)
+   - Ultrasonic: only while driving forward, pinging every 60 ms; 2 readings in a row under 20 cm stop the wheels, cancel the rest of the actions, and say "Whoa, something is in my way." No echo counts as clear.
+   - Dance: 3 left/right wiggles (0.4 s each, equal both ways so it ends facing the same way) with alternating arms and `look_around`, then both arms up with a nod.
+9. Real `hw/` drivers, systemd services, Pi setup script (done; not run on the Pi yet)
+   - Motors: TB6612FNG with RPi.GPIO software PWM, short brake on stop, `MOTOR_INVERT` per wheel.
+   - Servos: PCA9685 through smbus2 at 50 Hz; main initializes it once, and each channel write is one I2C transaction.
+   - Buttons: push-to-talk on GPIO 17 in brain; e-stop on GPIO 26 in main (falling edge sets `estop`).
+   - Ultrasonic: HC-SR04 timed by polling, proposed on GPIO 4 (trigger) and 12 (echo).
+   - Main runs until e-stop, SIGTERM, "quit", or a crashed process. Children set `estop` if main dies.
+   - Brain warms the LLM's chat prompt cache at startup, waiting up to 120 s for llama-server.
 
 ### Needs the Pi and parts
 - Real latency and memory use, and the final model choice
@@ -342,7 +346,7 @@ espeak-ng -v en-us -p 70 -s 150 --stdout "Hi! I am WALL-E." | aplay -D plughw:2,
 - Face tracking: fps (target ≥ 10) and time to re-center a face
 
 ### Open items
-- Final pin map with teammate: motor pins are known from Lab 3; still open are the ultrasonic pins, push-to-talk (proposed 17), and e-stop (proposed 26)
+- Final pin map with teammate: motor pins are known from Lab 3; still open are the ultrasonic pins (proposed 4 and 12), push-to-talk (proposed 17), and e-stop (proposed 26)
 - Servo angle limits from the 3D-printed head and arms
 - Camera cable routing through the rotating head
 - Exact camera mount near the 3D-printed eyes (the camera moves with the head servos)

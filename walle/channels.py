@@ -15,6 +15,7 @@ class Channels:
     interrupt: Any  # set by brain when new actions replace the current ones
     estop: Any  # emergency stop and shutdown, for every process
     ready_q: Any  # each process → main: its name, once its hardware is ready
+    fake_distance: Any  # main → motion: mock ultrasonic distance in cm, set with "!distance"; negative = clear
 
 
 def create_channels(context):
@@ -22,6 +23,7 @@ def create_channels(context):
     return Channels(
         ready_q=context.Queue(),
         talk=context.Event(),
+        fake_distance=context.Value("d", -1.0),
         text_q=context.Queue(),
         action_q=context.Queue(),
         expr_q=context.Queue(),

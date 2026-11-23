@@ -79,7 +79,9 @@ class Robot:
 def assert_clean_shutdown(output):
     for name in ("brain", "motion", "vision", "expression"):
         assert f"{name} stopped" in output
-    assert output.rindex("wheels left=+0.00 right=+0.00") > output.index("emergency stop")
+    wheel_lines = [line for line in output.splitlines() if "wheels left=" in line]
+    assert wheel_lines[-1].endswith("wheels left=+0.00 right=+0.00")
+    assert "emergency stop" in output
     assert "terminating" not in output
     assert "Traceback" not in output
 
@@ -101,6 +103,28 @@ def test_command_flows_through_all_processes_and_estop_stops_them():
 
     output = robot.quit()
     assert "actions stopped early" in output
+    assert_clean_shutdown(output)
+
+
+def test_ultrasonic_stops_forward_driving_near_an_obstacle():
+    robot = Robot()
+    robot.wait_until_ready()
+    robot.send("!distance 10")
+    robot.expect("mock ultrasonic: 10 cm", 5)
+    robot.send("go forward 5 seconds and wave")
+    robot.expect("stopped for an obstacle at 10 cm", 2)
+    robot.expect("say 'Whoa, something is in my way.'", 2)
+
+    robot.send("!distance")
+    robot.expect("mock ultrasonic: clear", 5)
+    robot.send("go forward 1 second")
+    robot.expect("running ['forward']", 5)
+
+    output = robot.quit()
+    first_drive = output.index("wheels left=+0.60 right=+0.60")
+    obstacle = output.index("stopped for an obstacle")
+    assert "servo right_shoulder=160" not in output[first_drive:obstacle]  # the wave was cancelled
+    assert output.count("stopped for an obstacle") == 1
     assert_clean_shutdown(output)
 
 

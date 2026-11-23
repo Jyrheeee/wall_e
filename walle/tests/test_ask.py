@@ -205,6 +205,40 @@ def test_clear_history(monkeypatch):
     assert "alpha" not in server.requests[-1]["json"]["prompt"]
 
 
+def test_warm_up_waits_for_the_server_then_caches_the_chat_prompt(monkeypatch):
+    health_checks = []
+
+    def get(url, timeout):
+        health_checks.append(url)
+        if len(health_checks) < 3:
+            raise requests.ConnectionError()  # still loading the model
+        return FakeResponse({"status": "ok"})
+
+    monkeypatch.setattr(walle_brain.requests, "get", get)
+    server = FakeServer(monkeypatch, chat_output("Hi"))
+    assert WalleBrain().warm_up(wait_seconds=60, sleep=lambda s: None)
+    assert health_checks[-1].endswith("/health")
+    request = server.requests[0]["json"]
+    assert request["n_predict"] == 1
+    assert request["cache_prompt"] is True
+    assert "You are WALL-E" in request["prompt"]
+
+
+def test_warm_up_gives_up_when_the_server_never_starts(monkeypatch):
+    clock = {"now": 0.0}
+
+    def get(url, timeout):
+        raise requests.ConnectionError()
+
+    def sleep(seconds):
+        clock["now"] += seconds
+
+    monkeypatch.setattr(walle_brain.requests, "get", get)
+    server = FakeServer(monkeypatch)
+    assert not WalleBrain().warm_up(wait_seconds=10, sleep=sleep, clock=lambda: clock["now"])
+    assert server.requests == []
+
+
 def test_creating_a_brain_does_not_call_the_server(monkeypatch):
     server = FakeServer(monkeypatch)
     WalleBrain()

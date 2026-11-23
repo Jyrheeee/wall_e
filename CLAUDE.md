@@ -10,11 +10,13 @@ This file covers how to write the code.
 .\.venv\Scripts\python.exe -m pytest walle\tests
 llama-server -m models\qwen2.5-0.5b-instruct-q4_k_m.gguf -ngl 0 -t 4 -c 1024 -np 1 --host 127.0.0.1 --port 8080
 .\.venv\Scripts\python.exe -m walle.tests.eval_llm   # needs llama-server running
-.\.venv\Scripts\python.exe -m walle.main             # type commands; Enter on an empty line = push-to-talk; "quit" stops
+.\.venv\Scripts\python.exe -m walle.main             # type commands; Enter on an empty line = push-to-talk; "!distance 15" = mock obstacle; "quit" stops
 .\.venv\Scripts\python.exe -m walle.tests.eval_voice  # spoken test commands; needs llama-server running
 ```
 
-Environment variables: `WALLE_MOCK` (1 = mock motors and servos), `WALLE_DISPLAY` (`window`, `framebuffer`, `log`), `WALLE_SPEECH` (`espeak`, `log`), `WALLE_SPEAKER` (ALSA device), `WALLE_MIC_BACKEND` (`arecord`, `sounddevice`, `file`, `none`), `WALLE_MIC` (ALSA device), `WALLE_MIC_FILE` (WAV for `file`), `WALLE_CAMERA` (`picamera2`, `opencv`, `none`). Tests use `log` and `none` so they run without a window, sound, microphone, or camera.
+Environment variables: `WALLE_MOCK` (`all` by default, `none`, or a list of `motors`, `servos`, `buttons`, `ultrasonic`), `WALLE_DISPLAY` (`window`, `framebuffer`, `log`), `WALLE_SPEECH` (`espeak`, `log`), `WALLE_SPEAKER` (ALSA device), `WALLE_MIC_BACKEND` (`arecord`, `sounddevice`, `file`, `none`), `WALLE_MIC` (ALSA device), `WALLE_MIC_FILE` (WAV for `file`), `WALLE_CAMERA` (`picamera2`, `opencv`, `none`). Tests use `log` and `none` so they run without a window, sound, microphone, or camera.
+
+On the Pi: `bash deploy/setup_pi.sh`, then `python3 -m walle.main` or the systemd services in `deploy/`. The Pi uses the system Python with apt packages (no venv), because picamera2 and OpenCV come from apt.
 
 Laptop downloads (not in git): whisper.cpp Windows binaries in `tools/whisper/` (release b5907, `whisper-bin-x64.zip`) and `models/ggml-tiny.en.bin`.
 
@@ -30,6 +32,7 @@ Laptop downloads (not in git): whisper.cpp Windows binaries in `tools/whisper/` 
 - **Every process loop checks `estop`.** On exit, a process stops its motors, centers its servos, and releases GPIO.
 - **Motion runs every action list in order.** Brain sends all actions to motion, and motion forwards head gestures to vision, so "turn left and nod" keeps its order. A new action list interrupts the current one; chat with no actions doesn't.
 - **Main reads input only after every process reports ready.** On Windows, a pending read on the inherited stdin pipe blocks child processes from starting.
+- **Poll shared events with `is_set()`; never block in `Event.wait()`.** If a process dies while waiting on a multiprocessing Event, every later `set()` from another process hangs. Children watch main and set `estop` if it dies.
 
 ## Target limits
 

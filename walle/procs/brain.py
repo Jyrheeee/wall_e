@@ -6,6 +6,7 @@ THINKING (only when the LLM is needed) → ACTING (speech to expression, actions
 
 import json
 import logging
+import threading
 import time
 
 from walle import config
@@ -89,15 +90,25 @@ def _open_voice(channels):
             log.info("voice input off (WALLE_MIC_BACKEND=none)")
             return None
         return open_push_to_talk(channels), microphone, WhisperTranscriber()
-    except (FileNotFoundError, ImportError, OSError, ValueError) as error:
+    except (FileNotFoundError, ImportError, OSError, RuntimeError, ValueError) as error:
         log.warning("voice input off: %s", error)
         return None
 
 
+def _warm_up(brain):
+    started = time.monotonic()
+    if brain.warm_up():
+        log.info("LLM ready, chat prompt cached in %.1fs", time.monotonic() - started)
+    else:
+        log.warning("LLM server not reachable at %s; chat and word problems will answer \"I don't know.\"",
+                    config.LLM_URL)
+
+
 def run(channels):
-    setup_child()
+    setup_child(channels)
     brain = WalleBrain()
     voice = _open_voice(channels)
+    threading.Thread(target=_warm_up, args=(brain,), daemon=True).start()
 
     def send_actions(actions):
         # The newest command replaces whatever motion is doing.
@@ -120,6 +131,8 @@ def run(channels):
             log.info("heard %r -> %s", text, json.dumps(reply))
     finally:
         channels.thinking.clear()
+        if voice is not None and hasattr(voice[0], "close"):
+            voice[0].close()
         channels.action_q.cancel_join_thread()
         channels.expr_q.cancel_join_thread()
         log.info("brain stopped")

@@ -1,8 +1,10 @@
 """Helpers shared by the processes."""
 
 import logging
+import multiprocessing
 import queue
 import signal
+import threading
 import time
 
 from walle import config
@@ -14,11 +16,28 @@ def setup_logging():
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT, datefmt="%H:%M:%S", force=True)
 
 
-def setup_child():
+def watch_parent(estop, parent):
+    """Set estop if the parent process dies, so a crashed main never leaves the wheels running."""
+
+    def wait_for_parent():
+        parent.join()
+        if not estop.is_set():
+            logging.getLogger(__name__).error("main process is gone; stopping")
+            estop.set()
+
+    thread = threading.Thread(target=wait_for_parent, daemon=True)
+    thread.start()
+    return thread
+
+
+def setup_child(channels):
     """Run at the start of each child process."""
     setup_logging()
     # Only main handles Ctrl+C. It sets estop, and each child then shuts down cleanly.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        watch_parent(channels.estop, parent)
 
 
 def report_ready(channels, name):

@@ -29,7 +29,7 @@ def _open_tracking():
 
 
 def run(channels):
-    setup_child()
+    setup_child(channels)
     head = ServoGroup(config.HEAD_SERVOS)
     head.rest()
     tracking = _open_tracking()

@@ -7,6 +7,7 @@ Text is handled in this order:
 """
 
 import json
+import time
 from pathlib import Path
 
 import requests
@@ -101,6 +102,24 @@ class WalleBrain:
 
     def clear_history(self):
         self._history.clear()
+
+    def warm_up(self, wait_seconds=120, sleep=time.sleep, clock=time.monotonic):
+        """Wait for llama-server, then load the chat prompt into its cache so the first chat is fast.
+
+        On the Pi, the first prompt takes many seconds to process, and llama-server may still be
+        loading the model when the robot starts. Returns True once the prompt is cached.
+        """
+        deadline = clock() + wait_seconds
+        while True:
+            try:
+                requests.get(f"{self._url}/health", timeout=2).raise_for_status()
+                break
+            except requests.RequestException:
+                if clock() >= deadline:
+                    return False
+                sleep(2)
+        prompt = build_prompt(self._chat_system, self._chat_examples, "Hi!")
+        return self._complete(prompt, self._chat_grammar, 1) is not None
 
     def ask(self, text):
         """Return a reply for the text. This always returns a valid reply."""

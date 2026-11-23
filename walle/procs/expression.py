@@ -42,7 +42,7 @@ class Face:
 
 
 def run(channels):
-    setup_child()
+    setup_child(channels)
     display = open_display()
     speaker = open_speaker()
     face = Face()

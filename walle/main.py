@@ -2,6 +2,9 @@
 
 Type a command and press Enter, or press Enter on an empty line to start talking and again
 to stop (keyboard push-to-talk). Type "quit" or press Ctrl+C for an emergency stop and exit.
+
+Under systemd there is no keyboard: the robot runs until the e-stop button, SIGTERM
+(systemctl stop), or a crashed process sets estop.
 """
 
 import logging
@@ -13,6 +16,7 @@ import threading
 import time
 
 from walle.channels import create_channels
+from walle.hw.buttons import open_estop_button
 from walle.hw.servos import init_board
 from walle.procs import brain, expression, motion, vision
 from walle.procs.common import setup_logging
@@ -34,8 +38,7 @@ def _watch_processes(processes, estop):
     while not estop.is_set():
         for process in processes:
             if not process.is_alive():
-                log.error("%s stopped unexpectedly (exit %s); stopping everything. Press Enter.",
-                          process.name, process.exitcode)
+                log.error("%s stopped unexpectedly (exit %s); stopping everything", process.name, process.exitcode)
                 estop.set()
                 return
         time.sleep(0.5)
@@ -61,13 +64,15 @@ def _wait_until_ready(channels):
 
 
 def _read_keyboard(channels):
+    """Read typed commands until "quit" (which sets estop) or the end of input (which doesn't)."""
     print('Type a command, press Enter on an empty line to start or stop talking, or type "quit".', flush=True)
     while not channels.estop.is_set():
         line = sys.stdin.readline()
         if not line:
-            return
+            return  # no keyboard, as under systemd: keep running until estop
         text = line.strip()
         if text.lower() in QUIT_WORDS:
+            channels.estop.set()
             return
         if channels.estop.is_set():
             return
@@ -78,7 +83,21 @@ def _read_keyboard(channels):
             else:
                 channels.talk.set()
             continue
+        if text.startswith("!distance"):
+            _set_fake_distance(channels, text)
+            continue
         channels.text_q.put(text)
+
+
+def _set_fake_distance(channels, text):
+    """"!distance 15" puts an obstacle 15 cm ahead of the mock ultrasonic sensor; "!distance" clears it."""
+    value = text[len("!distance"):].strip()
+    try:
+        channels.fake_distance.value = float(value) if value else -1.0
+    except ValueError:
+        print('Use "!distance 15" for an obstacle at 15 cm, or "!distance" to clear it.', flush=True)
+        return
+    print(f"mock ultrasonic: {value + ' cm' if value else 'clear'}", flush=True)
 
 
 def _shutdown(processes, channels):
@@ -105,14 +124,22 @@ def main():
     signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
     threading.Thread(target=_watch_processes, args=(processes, channels.estop), daemon=True).start()
 
+    estop_button = None
     try:
         if _wait_until_ready(channels):
-            _read_keyboard(channels)
+            estop_button = open_estop_button(channels.estop)
+            threading.Thread(target=_read_keyboard, args=(channels,), daemon=True).start()
+            # Poll instead of estop.wait(): a process killed while waiting on a shared Event
+            # makes every later estop.set() in the other processes hang.
+            while not channels.estop.is_set():
+                time.sleep(0.5)
     except KeyboardInterrupt:
         pass
     finally:
         log.info("emergency stop")
         _shutdown(processes, channels)
+        if estop_button is not None:
+            estop_button.close()
     log.info("all processes stopped")
 
 

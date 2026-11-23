@@ -6,9 +6,9 @@ from walle import config
 from walle.hw.motor import MockMotors, clamp_speed
 from walle.hw.servos import ServoGroup, channel_angle, clamp_angle
 from walle.procs.brain import handle_text
-from walle.procs.common import play_keyframes, wait
+from walle.procs.common import play_keyframes, wait, watch_parent
 from walle.procs.expression import Face
-from walle.procs.motion import DANCE_ACTIONS, HeadGesture, Pose, Wheels, plan_actions, run_plan
+from walle.procs.motion import DONE, STOPPED, HeadGesture, Pose, Wheels, plan_actions, run_plan
 from walle.llm.rules import fallback_reply
 
 SPEED = config.DRIVE_SPEED
@@ -86,11 +86,6 @@ def test_plan_arm_gestures_return_to_rest(gesture):
     assert steps[-1] == Pose(ARM_REST, config.ARM_SETTLE_SECONDS)
 
 
-def test_plan_dance_uses_other_actions():
-    assert plan_actions([{"type": "dance"}]) == plan_actions(DANCE_ACTIONS)
-    assert all(action["type"] != "dance" for action in DANCE_ACTIONS)
-
-
 def test_plan_stop_only_stops_wheels():
     assert plan_actions([{"type": "stop"}]) == [Wheels(0, 0, 0)]
 
@@ -103,7 +98,7 @@ def test_plan_rejects_unknown_action():
 def test_run_plan_runs_every_step():
     motors, arms, head = FakeMotors(), FakeArms(), []
     steps = plan_actions([{"type": "forward", "value": 1}, {"type": "nod"}, {"type": "point"}])
-    assert run_plan(steps, motors, arms, head.append, lambda: False, sleep=lambda s: None)
+    assert run_plan(steps, motors, arms, head.append, lambda: False, sleep=lambda s: None) == DONE
     assert motors.calls[:2] == [(SPEED, SPEED), (0, 0)]
     assert head == ["nod"]
     assert arms.moves == [{"right_shoulder": 90}, ARM_REST]
@@ -112,7 +107,7 @@ def test_run_plan_runs_every_step():
 def test_run_plan_stops_wheels_and_rests_arms_when_interrupted():
     motors, arms = FakeMotors(), FakeArms()
     steps = plan_actions([{"type": "forward", "value": 5}, {"type": "wave"}])
-    assert not run_plan(steps, motors, arms, lambda g: None, stop_after(3), sleep=lambda s: None)
+    assert run_plan(steps, motors, arms, lambda g: None, stop_after(3), sleep=lambda s: None) == STOPPED
     assert motors.calls == [(SPEED, SPEED), (0, 0)]
     assert arms.moves == []
     assert arms.rested == 1
@@ -128,6 +123,22 @@ def test_wait_returns_early_on_stop():
     sleeps = []
     assert not wait(10, stop_after(2), sleep=sleeps.append, tick=0.05)
     assert len(sleeps) == 2
+
+
+def test_watch_parent_sets_estop_when_the_parent_dies():
+    class Parent:
+        def __init__(self):
+            self.dead = threading.Event()
+
+        def join(self):
+            self.dead.wait()
+
+    parent, estop = Parent(), threading.Event()
+    thread = watch_parent(estop, parent)
+    assert not estop.wait(0.1)
+    parent.dead.set()
+    thread.join(timeout=2)
+    assert estop.is_set()
 
 
 def test_play_keyframes_stops_early():

@@ -1,0 +1,26 @@
+[Unit]
+Description=WALL-E robot
+After=walle-llm.service sound.target
+Wants=walle-llm.service
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/wall_e
+Environment=PYTHONUNBUFFERED=1
+# Parts that are still mocked. Use "none" once the motors, servos, and ultrasonic sensor are wired.
+Environment=WALLE_MOCK=motors,servos,ultrasonic
+Environment=WALLE_DISPLAY=framebuffer
+# Detach the console from the PiTFT while the robot draws on it, and reattach it afterward.
+# "+" runs the command as root, and "-" ignores a failure.
+ExecStartPre=-+/bin/sh -c 'echo 0 > /sys/class/vtconsole/vtcon1/bind'
+ExecStart=/usr/bin/python3 -m walle.main
+ExecStopPost=-+/bin/sh -c 'echo 1 > /sys/class/vtconsole/vtcon1/bind'
+StandardInput=null
+KillSignal=SIGTERM
+TimeoutStopSec=20
+# An e-stop exits cleanly and stays stopped. A crash restarts the robot.
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

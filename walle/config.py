@@ -6,11 +6,26 @@ Values marked "calibrate" are placeholders until the Pi and the printed body are
 import os
 import sys
 
-# Mock motors and servos log instead of moving. Real drivers come in step 9, so mock is the default.
-MOCK = os.environ.get("WALLE_MOCK", "1") != "0"
+# Mocked hardware logs instead of moving. WALLE_MOCK is "1" or "all" (the default), "0" or "none",
+# or a list such as "motors,servos,ultrasonic" while only some parts are wired.
+MOCKABLE_DEVICES = frozenset({"motors", "servos", "buttons", "ultrasonic"})
+_mock_setting = os.environ.get("WALLE_MOCK", "all").strip().lower()
+if _mock_setting in ("1", "all"):
+    MOCK_DEVICES = MOCKABLE_DEVICES
+elif _mock_setting in ("0", "none", ""):
+    MOCK_DEVICES = frozenset()
+else:
+    MOCK_DEVICES = frozenset(name.strip() for name in _mock_setting.split(",") if name.strip())
+    if not MOCK_DEVICES <= MOCKABLE_DEVICES:
+        raise ValueError(f"WALLE_MOCK has unknown devices: {sorted(MOCK_DEVICES - MOCKABLE_DEVICES)}")
+
+
+def is_mock(device):
+    return device in MOCK_DEVICES
+
 
 # Display: "window" (laptop), "framebuffer" (PiTFT on the Pi), or "log" (tests, headless).
-DISPLAY = os.environ.get("WALLE_DISPLAY", "window")
+DISPLAY = os.environ.get("WALLE_DISPLAY", "framebuffer" if sys.platform.startswith("linux") else "window")
 PITFT_SIZE = (320, 240)
 # The Pi's DRM driver (ili9341drmfb) exposes the 2.8" capacitive PiTFT as fb0, RGB565.
 PITFT_FRAMEBUFFER = os.environ.get("WALLE_FRAMEBUFFER", "/dev/fb0")
@@ -24,9 +39,19 @@ MOTOR_PINS = {
     "left": {"in1": 6, "in2": 5, "pwm": 13},
     "right": {"in1": 20, "in2": 21, "pwm": 16},
 }
+MOTOR_STANDBY_PIN = None  # TB6612FNG STBY, if it isn't tied to 3.3V
+MOTOR_INVERT = {"left": False, "right": False}  # calibrate: True for a wheel that spins the wrong way
+MOTOR_PWM_HZ = 50  # calibrate: the Lab 3 code's PWM frequency
 PITFT_BUTTON_PINS = (17, 22, 23, 27)
 PUSH_TO_TALK_PIN = 17  # proposed: a PiTFT button
 ESTOP_PIN = 26  # proposed: the external button wired in the lab
+BUTTON_BOUNCE_MS = 200
+
+# PCA9685 servo board on I2C bus 1.
+PCA9685_ADDRESS = 0x40
+I2C_BUS = 1
+SERVO_HZ = 50
+SERVO_PULSE_US = (500, 2400)  # calibrate: SG92R pulse width at 0 and 180 degrees
 
 # Speech: "espeak" or "log".
 SPEECH = os.environ.get("WALLE_SPEECH", "espeak")
@@ -109,6 +134,19 @@ HEAD_GESTURES = {
 }
 # A head tilt that shows the robot is thinking while the LLM runs.
 THINKING_POSE = {"head_pan": 100, "head_tilt": 105}
+
+# Dance: wiggle left and right while swinging the arms, then cheer.
+DANCE_WIGGLES = 3
+DANCE_WIGGLE_SECONDS = 0.4
+DANCE_ARM_HIGH = 150  # calibrate
+DANCE_ARM_LOW = 30  # calibrate
+
+# Ultrasonic sensor (HC-SR04): stops forward driving near obstacles.
+# Proposed free pins, to agree with the teammate. Echo is 5V, so it needs the 10k+10k divider.
+ULTRASONIC_PINS = {"trigger": 4, "echo": 12}
+STOP_DISTANCE_CM = 20
+ULTRASONIC_INTERVAL = 0.06  # seconds between pings; the HC-SR04 needs about 60 ms
+ULTRASONIC_CONFIRM_READINGS = 2  # readings in a row below STOP_DISTANCE_CM, so one bad echo doesn't stop the robot
 
 # Camera and face tracking. Camera: "picamera2" (Pi), "opencv" (laptop webcam), or "none" (no tracking).
 CAMERA = os.environ.get("WALLE_CAMERA", "picamera2" if sys.platform.startswith("linux") else "opencv")

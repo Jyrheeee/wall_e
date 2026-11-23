@@ -1,0 +1,4 @@
+# Keep LF line endings everywhere, so scripts and services work on the Pi.
+* text=auto eol=lf
+*.png binary
+*.wav binary

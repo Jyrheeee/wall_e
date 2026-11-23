@@ -1,0 +1,12 @@
+[Unit]
+Description=llama-server for WALL-E (Qwen2.5-0.5B, local only)
+After=network.target
+
+[Service]
+User=pi
+ExecStart=/home/pi/llama.cpp/build/bin/llama-server -m /home/pi/models/qwen2.5-0.5b-instruct-q4_k_m.gguf -t 4 -c 1024 -np 1 --host 127.0.0.1 --port 8080
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
