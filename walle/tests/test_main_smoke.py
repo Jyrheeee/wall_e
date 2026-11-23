@@ -1,0 +1,132 @@
+"""Start the real processes with mock hardware and check commands flow through them."""
+
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from walle import stt
+from walle.hw.audio import find_espeak
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def wait_for(lines, text, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if any(text in line for line in lines):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class Robot:
+    """walle.main running in a subprocess, with its output collected line by line."""
+
+    def __init__(self, **env):
+        self.process = subprocess.Popen(
+            [sys.executable, "-m", "walle.main"],
+            cwd=REPO_ROOT,
+            env={
+                **os.environ,
+                "WALLE_MOCK": "1",
+                "WALLE_DISPLAY": "log",
+                "WALLE_SPEECH": "log",
+                "WALLE_MIC_BACKEND": "none",
+                "WALLE_CAMERA": "none",
+                "PYTHONUNBUFFERED": "1",
+                "PYTHONIOENCODING": "utf-8",
+                **env,
+            },
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.lines = []
+        self._reader = threading.Thread(target=lambda: self.lines.extend(self.process.stdout), daemon=True)
+        self._reader.start()
+
+    def send(self, line):
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+
+    def expect(self, text, timeout):
+        assert wait_for(self.lines, text, timeout), "".join(self.lines)
+
+    def wait_until_ready(self):
+        for name in ("brain", "motion", "vision", "expression"):
+            self.expect(f"{name} ready", 30)
+
+    def quit(self):
+        """Send quit and return the full output."""
+        try:
+            self.send("quit")
+            assert self.process.wait(timeout=30) == 0
+        finally:
+            if self.process.poll() is None:
+                self.process.kill()
+        self._reader.join(timeout=5)
+        return "".join(self.lines)
+
+
+def assert_clean_shutdown(output):
+    for name in ("brain", "motion", "vision", "expression"):
+        assert f"{name} stopped" in output
+    assert output.rindex("wheels left=+0.00 right=+0.00") > output.index("emergency stop")
+    assert "terminating" not in output
+    assert "Traceback" not in output
+
+
+def test_command_flows_through_all_processes_and_estop_stops_them():
+    robot = Robot()
+    robot.wait_until_ready()
+
+    # A new command replaces the current one: "stop" ends a 5-second drive right away.
+    robot.send("go forward 5 seconds")
+    robot.expect("wheels left=+0.60 right=+0.60", 15)
+    robot.send("stop")
+    robot.expect("running ['stop']", 1)
+    robot.expect("wheels left=+0.00 right=+0.00", 1)
+
+    robot.send("turn left and dance")
+    robot.expect("wheels left=-0.60 right=+0.60", 15)
+    robot.expect("running ['turn_left', 'dance']", 5)
+
+    output = robot.quit()
+    assert "actions stopped early" in output
+    assert_clean_shutdown(output)
+
+
+def test_spoken_command_flows_from_push_to_talk_to_motion(tmp_path):
+    try:
+        find_espeak()
+        stt.find_whisper_cli()
+        stt.find_whisper_model()
+    except FileNotFoundError as error:
+        pytest.skip(str(error))
+    from walle.tests.eval_voice import synthesize
+
+    speech = tmp_path / "speech.wav"
+    stt.write_wav(speech, synthesize("Nod your head.", find_espeak()))
+    robot = Robot(WALLE_MIC_BACKEND="file", WALLE_MIC_FILE=str(speech))
+    robot.wait_until_ready()
+
+    robot.send("")  # press push-to-talk
+    robot.expect("display sound_waves", 5)
+    robot.send("")  # release it
+    robot.expect("display question_mark", 5)
+    robot.expect("voice: recorded", 30)
+    robot.expect("running ['nod']", 5)
+    robot.expect("servo head_tilt=75", 5)
+
+    output = robot.quit()
+    (voice_line,) = [line for line in output.splitlines() if "voice: recorded" in line]
+    assert "nod your head" in voice_line.lower(), voice_line
+    assert_clean_shutdown(output)

@@ -1,0 +1,55 @@
+"""Helpers shared by the processes."""
+
+import logging
+import queue
+import signal
+import time
+
+from walle import config
+
+LOG_FORMAT = "%(asctime)s.%(msecs)03d %(processName)-10s %(message)s"
+
+
+def setup_logging():
+    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT, datefmt="%H:%M:%S", force=True)
+
+
+def setup_child():
+    """Run at the start of each child process."""
+    setup_logging()
+    # Only main handles Ctrl+C. It sets estop, and each child then shuts down cleanly.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def report_ready(channels, name):
+    logging.getLogger(__name__).info("%s ready", name)
+    channels.ready_q.put(name)
+
+
+def get_message(message_queue, timeout=config.TICK_SECONDS):
+    """Return the next message, or None if nothing arrives before the timeout."""
+    try:
+        return message_queue.get(timeout=timeout)
+    except queue.Empty:
+        return None
+
+
+def wait(seconds, should_stop, sleep=time.sleep, tick=config.TICK_SECONDS):
+    """Wait in short ticks. Returns False as soon as should_stop() is true."""
+    remaining = seconds
+    while remaining > 0:
+        if should_stop():
+            return False
+        step = min(tick, remaining)
+        sleep(step)
+        remaining -= step
+    return not should_stop()
+
+
+def play_keyframes(servos, frames, should_stop, sleep=time.sleep):
+    """Move through (angles, seconds) frames. Returns False if stopped early."""
+    for angles, seconds in frames:
+        servos.move(angles)
+        if not wait(seconds, should_stop, sleep):
+            return False
+    return True

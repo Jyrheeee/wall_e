@@ -1,0 +1,21 @@
+[
+  {"category": "simple", "text": "Drive backward for 2 seconds.", "accept_actions": [[{"type": "backward", "value": 2}]]},
+  {"category": "simple", "text": "Turn left 60 degrees.", "accept_actions": [[{"type": "turn_left", "value": 60}]]},
+  {"category": "simple", "text": "Point forward.", "accept_actions": [[{"type": "point"}]]},
+  {"category": "simple", "text": "Put your arms up.", "accept_actions": [[{"type": "arms_up"}]]},
+
+  {"category": "compound", "text": "Go forward 1 second, then wave.", "accept_actions": [[{"type": "forward", "value": 1}, {"type": "wave"}]]},
+  {"category": "compound", "text": "Turn right and nod.", "accept_actions": [[{"type": "turn_right", "value": 90}, {"type": "nod"}]]},
+  {"category": "compound", "text": "Dance and then turn left.", "accept_actions": [[{"type": "dance"}, {"type": "turn_left", "value": 90}]]},
+
+  {"category": "vague", "text": "Move forward a little.", "accept_actions": [[{"type": "forward", "value": 1}]]},
+  {"category": "vague", "text": "Turn right a little.", "accept_actions": [[{"type": "turn_right", "min": 15, "max": 45}]]},
+
+  {"category": "chat", "text": "Are you happy today?", "no_wheels": true, "say_pattern": "\\S"},
+  {"category": "chat", "text": "Good morning!", "no_wheels": true, "say_pattern": "\\S"},
+
+  {"category": "math", "text": "I had 8 balloons and 3 popped. How many are left?", "no_wheels": true, "say_pattern": "\\b5\\b"},
+
+  {"category": "unknown", "text": "What did I have for breakfast?", "accept_actions": [[{"type": "shake_head"}]], "say_pattern": "^I don't know\\.$"},
+  {"category": "unknown", "text": "What is my phone number?", "accept_actions": [[{"type": "shake_head"}]], "say_pattern": "^I don't know\\.$"}
+]

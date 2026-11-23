@@ -1,0 +1,37 @@
+[
+  {"category": "simple", "text": "Stop.", "accept_actions": [[{"type": "stop"}]]},
+  {"category": "simple", "text": "Go forward 3 seconds.", "accept_actions": [[{"type": "forward", "value": 3}]]},
+  {"category": "simple", "text": "Turn right 45 degrees.", "accept_actions": [[{"type": "turn_right", "value": 45}]]},
+  {"category": "simple", "text": "Go backward for 4 seconds.", "accept_actions": [[{"type": "backward", "value": 4}]]},
+  {"category": "simple", "text": "Turn around.", "accept_actions": [[{"type": "turn_left", "value": 180}], [{"type": "turn_right", "value": 180}]]},
+  {"category": "simple", "text": "Nod your head.", "accept_actions": [[{"type": "nod"}]]},
+  {"category": "simple", "text": "Raise both of your arms.", "accept_actions": [[{"type": "arms_up"}]]},
+  {"category": "simple", "text": "Look around the room.", "accept_actions": [[{"type": "look_around"}]]},
+
+  {"category": "compound", "text": "Turn left and dance.", "accept_actions": [[{"type": "turn_left", "value": 90}, {"type": "dance"}]]},
+  {"category": "compound", "text": "Go forward 2 seconds and then turn left.", "accept_actions": [[{"type": "forward", "value": 2}, {"type": "turn_left", "value": 90}]]},
+  {"category": "compound", "text": "Wave and then nod.", "accept_actions": [[{"type": "wave"}, {"type": "nod"}]]},
+  {"category": "compound", "text": "Turn right 45 degrees and go backward for 3 seconds.", "accept_actions": [[{"type": "turn_right", "value": 45}, {"type": "backward", "value": 3}]]},
+  {"category": "compound", "text": "Raise your arms and dance.", "accept_actions": [[{"type": "arms_up"}, {"type": "dance"}]]},
+  {"category": "compound", "text": "Look around and then go forward.", "accept_actions": [[{"type": "look_around"}, {"type": "forward", "value": 2}]]},
+
+  {"category": "vague", "text": "Move a little.", "accept_actions": [[{"type": "forward", "value": 1}]]},
+  {"category": "vague", "text": "Back up a little.", "accept_actions": [[{"type": "backward", "value": 1}]]},
+  {"category": "vague", "text": "Turn a little to the left.", "accept_actions": [[{"type": "turn_left", "min": 15, "max": 45}]]},
+  {"category": "vague", "text": "Let's celebrate!", "accept_actions": [[{"type": "arms_up"}], [{"type": "dance"}]]},
+
+  {"category": "chat", "text": "How are you?", "no_wheels": true, "say_pattern": "\\S"},
+  {"category": "chat", "text": "What is your name?", "no_wheels": true, "say_pattern": "(?i)\\bwall"},
+  {"category": "chat", "text": "Hello there!", "no_wheels": true, "say_pattern": "\\S"},
+  {"category": "chat", "text": "Do you like dancing?", "no_wheels": true, "say_pattern": "\\S"},
+
+  {"category": "math", "text": "What is 12 times 7?", "no_wheels": true, "say_pattern": "\\b84\\b"},
+  {"category": "math", "text": "What is twenty plus five?", "no_wheels": true, "say_pattern": "\\b25\\b"},
+  {"category": "math", "text": "100 divided by 4", "no_wheels": true, "say_pattern": "\\b25\\b"},
+  {"category": "math", "text": "I have 3 apples and buy 2 more. How many apples do I have?", "no_wheels": true, "say_pattern": "\\b5\\b"},
+  {"category": "math", "text": "If I have 10 cookies and eat 4, how many are left?", "no_wheels": true, "say_pattern": "\\b6\\b"},
+
+  {"category": "unknown", "text": "What's the weather like tomorrow?", "accept_actions": [[{"type": "shake_head"}]], "say_pattern": "^I don't know\\.$"},
+  {"category": "unknown", "text": "What is my favorite color?", "accept_actions": [[{"type": "shake_head"}]], "say_pattern": "^I don't know\\.$"},
+  {"category": "unknown", "text": "Who will win the next election?", "accept_actions": [[{"type": "shake_head"}]], "say_pattern": "^I don't know\\.$"}
+]

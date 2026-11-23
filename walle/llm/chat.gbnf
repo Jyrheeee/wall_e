@@ -1,0 +1,3 @@
+root ::= "{\"say\": " str ", \"mood\": " mood "}"
+mood ::= "\"happy\"" | "\"curious\"" | "\"sad\"" | "\"excited\"" | "\"neutral\""
+str  ::= "\"" [^"\\\x00-\x1F]{1,100} "\""

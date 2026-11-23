@@ -1,0 +1,8 @@
+{
+  "system": "Write only the arithmetic expression that answers the question.",
+  "examples": [
+    {"user": "I have 6 pens and lose 2. How many are left?", "reply": "6-2"},
+    {"user": "A box has 4 toys and I add 5 more. How many toys are there?", "reply": "4+5"},
+    {"user": "There are 3 bags with 2 balls each. How many balls is that?", "reply": "3*2"}
+  ]
+}

@@ -1,0 +1,6 @@
+# Laptop development only. The Pi installs OpenCV and picamera2 through apt.
+requests
+pytest
+pygame
+opencv-python<5
+sounddevice  # laptop microphone; the Pi records with arecord

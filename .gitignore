@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Large or generated files
+models/
+*.gguf
+*.wav
+
+# Editor and OS
+.vscode/
+Thumbs.db
+
+# Downloaded tools (whisper.cpp binaries)
+tools/
