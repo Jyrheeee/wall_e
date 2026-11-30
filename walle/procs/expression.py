@@ -2,6 +2,7 @@
 
 import logging
 
+from walle.animation import view
 from walle.hw.audio import open_speaker
 from walle.hw.display import open_display
 from walle.procs.common import get_message, report_ready, setup_child
@@ -46,22 +47,23 @@ def run(channels):
     display = open_display()
     speaker = open_speaker()
     face = Face()
-    shown = face.symbol()
-    display.show(shown)
+    shown = view(face.symbol(), speaking=False)
+    display.show(*shown)
 
     report_ready(channels, "expression")
     try:
         while not channels.estop.is_set():
-            display.pump()
+            display.pump()  # moves the animation along
             message = get_message(channels.expr_q)
-            if message is None:
-                continue
-            symbol = face.apply(message)
-            if symbol != shown:
-                display.show(symbol)
-                shown = symbol
-            if message.get("say"):
-                speaker.say(message["say"])
+            if message is not None:
+                face.apply(message)
+                if message.get("say"):
+                    speaker.say(message["say"])
+            # The face moves its mouth while speech plays, so check even without a message.
+            current = view(face.symbol(), speaker.speaking())
+            if current != shown:
+                display.show(*current)
+                shown = current
     finally:
         display.close()
         speaker.close()

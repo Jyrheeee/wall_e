@@ -13,6 +13,7 @@ llama-server -m models\qwen2.5-0.5b-instruct-q4_k_m.gguf -ngl 0 -t 4 -c 1024 -np
 .\.venv\Scripts\python.exe -m walle.tests.eval_llm   # needs llama-server running
 .\.venv\Scripts\python.exe -m walle.main             # type commands; Enter on an empty line = push-to-talk; "!distance 15" = mock obstacle; "quit" stops
 .\.venv\Scripts\python.exe -m walle.tests.eval_voice  # spoken test commands; needs llama-server running
+.\.venv\Scripts\python.exe -m walle.preview_faces     # play the PiTFT animations; --save DIR writes PNG strips
 ```
 
 Environment variables: `WALLE_MOCK` (`all` by default, `none`, or a list of `motors`, `servos`, `buttons`, `ultrasonic`), `WALLE_DISPLAY` (`window`, `framebuffer`, `log`), `WALLE_SPEECH` (`espeak`, `log`), `WALLE_SPEAKER` (ALSA device), `WALLE_MIC_BACKEND` (`arecord`, `sounddevice`, `file`, `none`), `WALLE_MIC` (ALSA device), `WALLE_MIC_FILE` (WAV for `file`), `WALLE_CAMERA` (`picamera2`, `opencv`, `none`). Tests use `log` and `none` so they run without a window, sound, microphone, or camera.

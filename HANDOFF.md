@@ -16,7 +16,8 @@ and `wall_e_project_context.md` (requirements, hardware, architecture, measureme
 - Repo: `~/wall_e`, remote `github-walle:Jyrheeee/wall_e.git` (private). The deploy key
   `~/.ssh/walle_deploy` has write access, so `git push` works from the Pi.
 - Always `git pull` before starting work. The laptop may still push changes.
-- Commits so far: `43d7f0b` (steps 1-7), `adeb44e` (steps 8-9), `149e048` (review fixes), then this handoff.
+- Commits so far: `43d7f0b` (steps 1-7), `adeb44e` (steps 8-9), `149e048` (review fixes),
+  `5157488` (this handoff), `9629f74` (drivers matched to the wiring), then the animated face (laptop).
 
 ## Where things are on the Pi
 | What | Where |
@@ -94,13 +95,14 @@ Key results to keep in mind (laptop, typed input unless noted):
      a few commands, reply times.
    Record the numbers in `wall_e_project_context.md` and adjust `config.py` (for example
    `SILENCE_RMS`, LLM threads or context) if they call for it.
-2. **Animated face.** Agreed plan, not started. Precompute every animation frame as RGB565
-   bytes at startup, so playback is only a 150KB write to `/dev/fb0` per frame (about 1-3% of
-   a core at 10-15 fps, so it works even while the LLM runs; the only risk is a little stutter).
-   Ideas: blinking eyes on the faces, moving sound bars while listening, a bobbing question
-   mark while thinking, twinkling stars, a talking mouth while speaking. Keep drawing in
-   `walle/hw/display.py`, keep timing logic pure and tested, and check it in a laptop-style
-   preview (save frames as images) before trying it on the PiTFT.
+2. **Check the animated face on the PiTFT.** Built on the laptop: faces blink, the sound
+   bars move, the question mark bobs, stars twinkle, the exclamation mark hops, and faces move
+   their mouth while espeak speaks (`walle/animation.py`, drawing in `walle/hw/display.py`).
+   All 52 frames are drawn once at startup and kept as RGB565 bytes, so playback only writes a
+   ready frame when it's due. On the Pi: `python3 -m walle.preview_faces` (VS Code terminal is
+   fine; it uses the framebuffer when there's no desktop), ask the user how each one looks and
+   whether it stutters. Note the "frames ready in" time from `walle.main`'s log. Then try it
+   while the LLM answers (a chat question) to see if it stutters.
 3. **Finish the hardware bring-up.** Pins, directions, servo maps, and speaker are calibrated
    (see Hardware status). Still to do on the robot: `TURN_SECONDS_PER_DEGREE` on the floor,
    tracking gains with the camera on the head, a full run with `WALLE_MOCK=ultrasonic`, and
@@ -119,8 +121,6 @@ Key results to keep in mind (laptop, typed input unless noted):
   phrases (section 7 of the context doc) in the demo script.
 - Voice accuracy with a real person's voice is unmeasured; the whisper prompt decision should
   be rechecked then.
-- The USB speaker may show up as another generic "USB PnP Sound Device"; check that it gets a
-  name distinct from the mic, then set `WALLE_SPEAKER`.
 
 ## Lessons learned (don't repeat these)
 - OpenCV 5 dropped `cv2.CascadeClassifier`; stay on OpenCV 4 (apt `python3-opencv`).

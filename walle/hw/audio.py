@@ -43,6 +43,9 @@ class LogSpeaker:
     def say(self, text):
         log.info("say %r", text)
 
+    def speaking(self):
+        return False
+
     def close(self):
         pass
 
@@ -72,6 +75,10 @@ class EspeakSpeaker:
             self._processes.append(player)
         first.stdin.write(text.encode("utf-8"))
         first.stdin.close()
+
+    def speaking(self):
+        """True while the speech is still playing (the face moves its mouth then)."""
+        return any(process.poll() is None for process in self._processes)
 
     def stop(self):
         for process in self._processes:

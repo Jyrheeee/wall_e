@@ -4,9 +4,11 @@ import pygame
 import pytest
 
 from walle import config
+from walle.animation import animation
 from walle.hw import audio, display
 from walle.hw.audio import EspeakSpeaker, find_espeak, speech_commands
-from walle.hw.display import BACKGROUND, SYMBOLS, render_symbol, rgb565
+from walle.hw.display import BACKGROUND, SYMBOLS, render_frame, render_symbol, rgb565
+from walle.preview_faces import animations_to_show, save_strips
 from walle.procs.expression import MOOD_SYMBOLS, STATE_SYMBOLS
 
 
@@ -71,6 +73,75 @@ def test_framebuffer_display_writes_rgb565_and_redraws(tmp_path, monkeypatch):
     clock["now"] += config.PITFT_REDRAW_SECONDS
     screen.pump()
     assert framebuffer.read_bytes() == image
+
+
+@pytest.mark.parametrize("symbol", SYMBOLS)
+@pytest.mark.parametrize("talking", [False, True])
+def test_animation_frames_change_from_one_to_the_next(surface, symbol, talking):
+    images = []
+    for frame, _ in animation(symbol, talking):
+        render_frame(surface, frame)
+        images.append(pygame.image.tobytes(surface, "RGB"))
+    frames = [frame for frame, _ in animation(symbol, talking)]
+    for index in range(len(frames)):
+        following = (index + 1) % len(frames)
+        if frames[index] != frames[following]:
+            assert images[index] != images[following], (frames[index], frames[following])
+
+
+@pytest.fixture
+def framebuffer(tmp_path, monkeypatch):
+    width, height = config.PITFT_SIZE
+    path = tmp_path / "fb0"
+    path.write_bytes(bytes(width * height * 2))
+    monkeypatch.setattr(config, "PITFT_FRAMEBUFFER", str(path))
+    clock = {"now": 100.0}
+    monkeypatch.setattr(display.time, "monotonic", lambda: clock["now"])
+    return path, clock
+
+
+def test_framebuffer_display_plays_the_animation(framebuffer):
+    path, clock = framebuffer
+    screen = display.FramebufferDisplay()
+    steps = animation("sound_waves")
+    screen.show("sound_waves")
+    first = path.read_bytes()
+
+    clock["now"] += steps[0][1] / 2
+    screen.pump()
+    assert path.read_bytes() == first  # not due yet
+    clock["now"] += steps[0][1]
+    screen.pump()
+    second = path.read_bytes()
+    assert second != first
+    clock["now"] += sum(seconds for _, seconds in steps)  # one full loop later: same frame again
+    screen.pump()
+    assert path.read_bytes() == second
+
+
+def test_framebuffer_display_shows_the_talking_mouth(framebuffer):
+    path, clock = framebuffer
+    screen = display.FramebufferDisplay()
+    screen.show("smile")
+    resting = path.read_bytes()
+    screen.show("smile", talking=True)
+    assert path.read_bytes() == resting  # the talking loop starts with the mouth closed
+    clock["now"] += animation("smile", talking=True)[0][1] * 1.2
+    screen.pump()
+    assert path.read_bytes() != resting
+    screen.show("stars", talking=True)  # no mouth: plays the normal stars animation
+
+
+def test_display_rejects_unknown_symbol(framebuffer):
+    with pytest.raises(ValueError):
+        display.FramebufferDisplay().show("heart")
+
+
+def test_preview_saves_a_strip_per_animation(tmp_path):
+    keys = animations_to_show(["smile", "stars"])
+    assert keys == [("smile", False), ("smile", True), ("stars", False)]
+    save_strips(keys, tmp_path)
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["smile.png", "smile_talking.png", "stars.png"]
 
 
 VOICE = ["espeak-ng", *config.ESPEAK_ARGS, "-a", str(config.ESPEAK_AMPLITUDE)]
@@ -141,13 +212,27 @@ def test_espeak_speaker_pipes_to_aplay_for_a_device():
 def test_new_speech_cuts_off_the_previous_one():
     popen = FakePopen()
     speaker = EspeakSpeaker(espeak="espeak-ng", popen=popen)
+    assert not speaker.speaking()
     speaker.say("first")
     speaker.say("second")
     first, second = popen.started
     assert not first.running
     assert second.running
+    assert speaker.speaking()
     speaker.close()
     assert not second.running
+    assert not speaker.speaking()
+
+
+def test_espeak_speaker_stops_speaking_when_playback_ends():
+    popen = FakePopen()
+    speaker = EspeakSpeaker(espeak="espeak-ng", device="plughw:2,0", popen=popen)
+    speaker.say("Hi")
+    espeak, player = popen.started
+    espeak.running = False  # espeak finished writing, aplay still playing
+    assert speaker.speaking()
+    player.running = False
+    assert not speaker.speaking()
 
 
 def test_find_espeak_explains_how_to_install(monkeypatch):

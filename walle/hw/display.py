@@ -1,7 +1,9 @@
 """PiTFT on the robot's body. Only the expression process uses this.
 
 Symbols are drawn on an off-screen pygame surface, then shown in a laptop window or
-written to the PiTFT framebuffer, so the Pi doesn't need a desktop.
+written to the PiTFT framebuffer, so the Pi doesn't need a desktop. Symbols are animated
+(walle/animation.py): every frame is drawn once at startup, so playing an animation only
+copies ready frames to the screen.
 """
 
 import logging
@@ -10,6 +12,7 @@ import os
 import time
 
 from walle import config
+from walle.animation import Frame, animation, frame_index, view, wave
 
 log = logging.getLogger(__name__)
 
@@ -27,27 +30,80 @@ def _pygame():
     return pygame
 
 
-def _draw_eyes(pygame, surface, width, height, radius):
+def _draw_eyes(pygame, surface, width, height, radius, openness):
+    """Round eyes; openness 1 is a full circle, 0 a closed slit."""
     for x in (0.35, 0.65):
-        pygame.draw.circle(surface, FOREGROUND, (int(width * x), int(height * 0.35)), radius)
+        center = (int(width * x), int(height * 0.35))
+        if openness >= 1:
+            pygame.draw.circle(surface, FOREGROUND, center, radius)
+            continue
+        eye_height = max(radius * 0.5, radius * 2 * openness)
+        rect = pygame.Rect(0, 0, radius * 2, eye_height)
+        rect.center = center
+        pygame.draw.ellipse(surface, FOREGROUND, rect)
 
 
-def _draw_character(pygame, surface, character, width, height):
+def _draw_character(pygame, surface, character, width, height, rise=0.0, tilt=0.0):
+    """Draw a big character in the middle, raised by `rise` pixels and tilted by `tilt` degrees."""
     font = pygame.font.Font(None, int(height * 0.9))
     text = font.render(character, True, FOREGROUND)
-    surface.blit(text, text.get_rect(center=(width // 2, height // 2)))
+    if tilt:
+        text = pygame.transform.rotozoom(text, tilt, 1.0)
+    surface.blit(text, text.get_rect(center=(width // 2, height // 2 - rise)))
 
 
-def _draw_curve(pygame, surface, center, radii, start, end, width):
-    """Draw a smooth thick arc with round ends. Angles are counterclockwise from the right."""
-    steps = 32
+def _arc_points(center, radii, start, end, steps=32):
+    """Points on an elliptical arc. Angles are counterclockwise from the right."""
     points = []
     for index in range(steps + 1):
         angle = start + (end - start) * index / steps
         points.append((center[0] + radii[0] * math.cos(angle), center[1] - radii[1] * math.sin(angle)))
+    return points
+
+
+def _draw_curve(pygame, surface, points, width):
+    """Draw a smooth thick line through the points, with round ends."""
     pygame.draw.lines(surface, FOREGROUND, False, points, width)
     for point in points:
         pygame.draw.circle(surface, FOREGROUND, point, width / 2)
+
+
+def _open_outline(curve, other_side):
+    """A closed mouth outline: along `curve`, then back along `other_side`. Both share their end
+    points (the mouth corners), so the corners stay pointed and joined at every opening."""
+    return curve + other_side[::-1][1:]
+
+
+def _draw_mouth(pygame, surface, center, radii, start, end, width, opening):
+    """A curved mouth. When open, its other lip moves from the curve toward the straight line
+    between the corners, so the corners never move."""
+    curve = _arc_points(center, radii, start, end)
+    if opening > 0:
+        (x0, y0), (x1, y1) = curve[0], curve[-1]
+        last = len(curve) - 1
+        lip = []
+        for index, (x, y) in enumerate(curve):
+            chord = (x0 + (x1 - x0) * index / last, y0 + (y1 - y0) * index / last)
+            lip.append((x + (chord[0] - x) * 0.9 * opening, y + (chord[1] - y) * 0.9 * opening))
+        curve = _open_outline(curve, lip)
+    _draw_curve(pygame, surface, curve, width)
+
+
+def _draw_flat_mouth(pygame, surface, center, half_width, width, opening):
+    """A straight mouth that opens into a lens: both lips bow apart from the same corners."""
+    if opening <= 0:
+        _draw_curve(pygame, surface, [(center[0] - half_width, center[1]), (center[0] + half_width, center[1])], width)
+        return
+    half_width *= 1 - 0.25 * opening  # an open mouth draws in a little at the sides
+    bulge = half_width * 0.45 * opening
+    steps = 32
+    upper, lower = [], []
+    for index in range(steps + 1):
+        x = center[0] - half_width + 2 * half_width * index / steps
+        rise = bulge * math.sin(math.pi * index / steps)
+        upper.append((x, center[1] - rise))
+        lower.append((x, center[1] + rise))
+    _draw_curve(pygame, surface, _open_outline(upper, lower), width)
 
 
 def _draw_star(pygame, surface, center, radius):
@@ -59,41 +115,56 @@ def _draw_star(pygame, surface, center, radius):
     pygame.draw.polygon(surface, FOREGROUND, points)
 
 
-def render_symbol(surface, symbol):
-    """Draw a symbol filling the surface."""
+def render_frame(surface, frame):
+    """Draw one animation frame (walle.animation.Frame) filling the surface."""
     pygame = _pygame()
     width, height = surface.get_size()
     line = max(4, height // 20)
     surface.fill(BACKGROUND)
+    symbol = frame.symbol
 
     if symbol == "question_mark":
-        _draw_character(pygame, surface, "?", width, height)
+        # Bobs up and down and rocks a little, like it's pondering.
+        rise = (wave(frame.phase) - 0.5) * height * 0.1
+        tilt = 6 * math.sin(2 * math.pi * frame.phase)
+        _draw_character(pygame, surface, "?", width, height, rise, tilt)
     elif symbol == "exclamation_mark":
-        _draw_character(pygame, surface, "!", width, height)
+        _draw_character(pygame, surface, "!", width, height, rise=math.sin(math.pi * frame.phase) * height * 0.1)
     elif symbol == "smile":
-        _draw_eyes(pygame, surface, width, height, line * 2)
+        _draw_eyes(pygame, surface, width, height, line * 2, frame.eyes)
         center = (width * 0.5, height * 0.55)
-        _draw_curve(pygame, surface, center, (width * 0.2, height * 0.2), math.pi * 1.1, math.pi * 1.9, line)
+        radii = (width * 0.2, height * 0.2)
+        _draw_mouth(pygame, surface, center, radii, math.pi * 1.1, math.pi * 1.9, line, frame.mouth)
     elif symbol == "sad_face":
-        _draw_eyes(pygame, surface, width, height, line * 2)
+        _draw_eyes(pygame, surface, width, height, line * 2, frame.eyes)
         center = (width * 0.5, height * 0.82)
-        _draw_curve(pygame, surface, center, (width * 0.2, height * 0.2), math.pi * 0.1, math.pi * 0.9, line)
+        radii = (width * 0.2, height * 0.2)
+        _draw_mouth(pygame, surface, center, radii, math.pi * 0.1, math.pi * 0.9, line, frame.mouth)
     elif symbol == "plain_line":
-        _draw_eyes(pygame, surface, width, height, line * 2)
-        y = int(height * 0.68)
-        pygame.draw.line(surface, FOREGROUND, (width * 0.32, y), (width * 0.68, y), line)
+        _draw_eyes(pygame, surface, width, height, line * 2, frame.eyes)
+        _draw_flat_mouth(pygame, surface, (width * 0.5, height * 0.68), width * 0.18, line, frame.mouth)
     elif symbol == "stars":
-        for x, y, size in ((0.3, 0.45, 0.22), (0.68, 0.35, 0.16), (0.65, 0.72, 0.12)):
-            _draw_star(pygame, surface, (width * x, height * y), height * size)
+        # Each star grows and shrinks a third of a cycle after the previous one.
+        stars = ((0.3, 0.45, 0.22), (0.68, 0.35, 0.16), (0.65, 0.72, 0.12))
+        for index, (x, y, size) in enumerate(stars):
+            twinkle = 0.7 + 0.3 * wave(frame.phase, index / 3)
+            _draw_star(pygame, surface, (width * x, height * y), height * size * twinkle)
     elif symbol == "sound_waves":
-        heights = (0.2, 0.45, 0.7, 0.45, 0.2)
+        # Bars rise and fall out of step, tallest in the middle, like a level meter.
+        envelope = (0.55, 0.8, 1.0, 0.8, 0.55)
         bar = width * 0.08
-        for index, bar_height in enumerate(heights):
+        for index, scale in enumerate(envelope):
+            bar_height = scale * (0.25 + 0.45 * wave(frame.phase, index * 0.23))
             x = width * 0.5 + (index - 2) * bar * 1.8 - bar / 2
             rect = pygame.Rect(x, height * (0.5 - bar_height / 2), bar, height * bar_height)
             pygame.draw.rect(surface, FOREGROUND, rect, border_radius=int(bar / 2))
     else:
         raise ValueError(f"unknown symbol: {symbol}")
+
+
+def render_symbol(surface, symbol):
+    """Draw a symbol's resting frame filling the surface."""
+    render_frame(surface, Frame(symbol))
 
 
 def rgb565(rgb_bytes):
@@ -108,8 +179,8 @@ def rgb565(rgb_bytes):
 class LogDisplay:
     """Logs the symbol instead of drawing it."""
 
-    def show(self, symbol):
-        log.info("display %s", symbol)
+    def show(self, symbol, talking=False):
+        log.info("display %s%s", symbol, " (talking)" if talking else "")
 
     def pump(self):
         pass
@@ -119,18 +190,52 @@ class LogDisplay:
 
 
 class _SurfaceDisplay:
+    """Plays animations. Subclasses turn the drawn surface into output data and show it."""
+
     def __init__(self):
         self._pygame = _pygame()
         self._pygame.font.init()
         self._surface = self._pygame.Surface(config.PITFT_SIZE)
+        self._ready_frames = {}
+        self._animations = {}
+        started = time.monotonic()
+        for symbol in SYMBOLS:
+            for talking in (False, True):
+                key = view(symbol, talking)
+                if key not in self._animations:
+                    steps = animation(*key)
+                    frames = tuple(self._prepare(frame) for frame, _ in steps)
+                    self._animations[key] = (frames, tuple(seconds for _, seconds in steps))
+        log.info("display: %d frames ready in %.1f s", len(self._ready_frames), time.monotonic() - started)
+        self._playing = None
+        self._started_at = 0.0
+        self._index = 0
 
-    def show(self, symbol):
-        log.info("display %s", symbol)
-        render_symbol(self._surface, symbol)
-        self._output()
+    def _prepare(self, frame):
+        if frame not in self._ready_frames:
+            render_frame(self._surface, frame)
+            self._ready_frames[frame] = self._convert()
+        return self._ready_frames[frame]
+
+    def show(self, symbol, talking=False):
+        key = view(symbol, talking)
+        if key not in self._animations:
+            raise ValueError(f"unknown symbol: {symbol}")
+        log.info("display %s%s", symbol, " (talking)" if key[1] else "")
+        self._playing = self._animations[key]
+        self._started_at = time.monotonic()
+        self._index = 0
+        self._output(self._playing[0][0])
 
     def pump(self):
-        pass
+        """Show the next frame when it's due. Call this often (every loop)."""
+        if self._playing is None:
+            return
+        frames, durations = self._playing
+        index = frame_index(durations, time.monotonic() - self._started_at)
+        if index != self._index:
+            self._index = index
+            self._output(frames[index])
 
     def close(self):
         self._pygame.quit()
@@ -146,25 +251,32 @@ class WindowDisplay(_SurfaceDisplay):
         self._window = self._pygame.display.set_mode((width * config.WINDOW_SCALE, height * config.WINDOW_SCALE))
         self._pygame.display.set_caption("WALL-E PiTFT")
 
-    def _output(self):
-        self._pygame.transform.scale(self._surface, self._window.get_size(), self._window)
+    def _convert(self):
+        return self._surface.copy()
+
+    def _output(self, image):
+        self._pygame.transform.scale(image, self._window.get_size(), self._window)
         self._pygame.display.flip()
 
     def pump(self):
         # The window must handle events or the OS marks it as not responding.
         self._pygame.event.pump()
+        super().pump()
 
 
 class FramebufferDisplay(_SurfaceDisplay):
     """Writes the image straight to the PiTFT framebuffer (fb0 on the Pi, RGB565)."""
 
     def __init__(self):
-        super().__init__()
         self._data = None
         self._written_at = 0.0
+        super().__init__()
 
-    def _output(self):
-        self._data = rgb565(self._pygame.image.tobytes(self._surface, "RGB"))
+    def _convert(self):
+        return rgb565(self._pygame.image.tobytes(self._surface, "RGB"))
+
+    def _output(self, data):
+        self._data = data
         self._write()
 
     def _write(self):
@@ -173,6 +285,7 @@ class FramebufferDisplay(_SurfaceDisplay):
         self._written_at = time.monotonic()
 
     def pump(self):
+        super().pump()
         # Console text can draw over the image, so write it again every so often.
         if self._data is not None and time.monotonic() - self._written_at >= config.PITFT_REDRAW_SECONDS:
             self._write()

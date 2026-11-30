@@ -220,19 +220,22 @@ Anything else gets a spoken reply and no movement. A narrow LLM that picks one a
 - Rules join an amount that whisper puts after a comma ("turn right, 45 degrees") to the command before it.
 Send every state change to `expr_q` so the PiTFT symbol changes.
 
-### PiTFT display (proposed symbols)
-| Trigger | Symbol |
-|---|---|
-| `idle` | current mood symbol |
-| `listening` | sound waves or microphone |
-| `thinking` | **question mark** |
-| `happy` | smile |
-| `excited` | stars |
-| `curious` | exclamation mark |
-| `sad` | sad face |
-| `neutral` | plain line |
+### PiTFT display (animated symbols)
+| Trigger | Symbol | Animation |
+|---|---|---|
+| `idle` | current mood symbol | |
+| `listening` | sound waves | bars rise and fall like a level meter |
+| `thinking` | **question mark** | bobs and rocks |
+| `happy` | smile | blinks (sometimes twice) |
+| `excited` | stars | twinkle one after another |
+| `curious` | exclamation mark | hops, then rests |
+| `sad` | sad face | blinks slowly |
+| `neutral` | plain line | blinks |
 
 Transcribing also shows the question mark. A mood shows from the reply until the next state change, and `idle` keeps showing it.
+While speech plays, the faces with a mouth (smile, sad face, plain line) open and close it instead of blinking.
+
+Frames and timing are defined in `walle/animation.py` (pure, tested). At startup the display draws all 52 frames once (0.1 s on the laptop) and keeps them ready (RGB565 bytes for the PiTFT, about 8MB), so playing only writes a ready 150KB frame when the next one is due. Preview: `python -m walle.preview_faces` (window or PiTFT) or `--save DIR` (PNG strips).
 
 ### CPU policy (Pi 4 has 4 cores)
 - While thinking, vision pauses and the LLM uses 4 threads (`-t 4`).
@@ -247,6 +250,8 @@ walle/
 ├── channels.py          # queues and events shared by the processes
 ├── stt.py               # whisper-cli wrapper, transcript cleanup, silence check
 ├── tracking.py          # face error, proportional head steps, scanning, Haar detector
+├── animation.py         # PiTFT animation frames and timing (pure)
+├── preview_faces.py     # play the animations or save them as PNG strips
 ├── procs/
 │   ├── common.py        # logging, ready report, wait/keyframe helpers
 │   ├── brain.py         # handle_text(): rules / LLM → expression + motion
@@ -255,7 +260,7 @@ walle/
 │   └── vision.py        # head gestures > thinking pose > face tracking, fps log
 ├── hw/                  # mock versions now; real drivers in step 9
 │   ├── motor.py  servos.py            # mock now (WALLE_MOCK)
-│   ├── display.py   # PiTFT symbols: window (laptop), framebuffer (Pi), or log (WALLE_DISPLAY)
+│   ├── display.py   # draws and plays the animated PiTFT symbols: window (laptop), framebuffer (Pi), or log (WALLE_DISPLAY)
 │   ├── audio.py     # espeak-ng speech (WALLE_SPEECH); microphone: arecord, sounddevice, file, none (WALLE_MIC_BACKEND)
 │   ├── buttons.py   # push-to-talk: keyboard now, PiTFT GPIO in step 9
 │   ├── camera.py    # grayscale 320x240 frames: picamera2 (Pi), OpenCV webcam (laptop), none (WALLE_CAMERA)
@@ -310,7 +315,7 @@ sudo systemctl enable --now walle-llm walle     # run at boot
 2. Rules and post-processing: `safe_eval`, value clamping, direct math (done, `walle/llm/rules.py`)
 3. Command rules, narrow LLM prompts, test sets, `eval_llm.py`, `WalleBrain.ask()` (done)
 4. Skeleton: `config.py`, mock `hw/`, 4 processes and queues, `main.py`, e-stop (done; keyboard input → logged actions)
-5. Expression: pygame symbols for the body PiTFT (a laptop window during development) and espeak-ng speech (done)
+5. Expression: animated pygame symbols for the body PiTFT (a laptop window during development; faces blink and move their mouth while speaking) and espeak-ng speech (done; animation not yet checked on the PiTFT)
 6. Voice input: `audio.py`, whisper.cpp, brain state machine (done on the laptop). With espeak-ng's robotic voice as input: 73% on the main 30 commands and 80% on the varied 40 (typed: 97% and 98%). Whisper takes ~0.8 s on the laptop.
 7. Face tracking: tracking math, head gestures, pause while thinking (done on the laptop). Laptop webcam: 28 fps, Haar 3.9 ms per 320x240 frame. The laptop webcam doesn't move with the head, so the loop can't close there; check on the robot.
 8. Motion: action queue, dance, ultrasonic stop (done on the laptop with fake distances)
