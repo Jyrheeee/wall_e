@@ -2,7 +2,8 @@
 
 Offline voice-controlled robot for a Raspberry Pi 4 (ECE 5725 final project).
 Requirements, hardware, architecture, and the schedule are in `wall_e_project_context.md`.
-This file covers how to write the code.
+This file covers how to write the code. Development continues on the Pi: read `HANDOFF.md` for
+the current state, next tasks, and how to work with the user.
 
 ## Commands (Windows laptop, run from the repo root)
 
