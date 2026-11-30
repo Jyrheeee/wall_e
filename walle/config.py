@@ -40,31 +40,47 @@ PITFT_REDRAW_SECONDS = 1.0
 WINDOW_SCALE = 2
 
 # GPIO (BCM numbers). Buttons use pull-ups, so a pressed button reads 0.
-# Motor pins come from the Lab 3 code (~/two_wheel.py) on the Pi.
+# Pins in use on the robot: I2C 2, 3 (touch); SPI 7-11, 18, 24, 25 (PiTFT); UART 14, 15 (serial console);
+# servos 4, 12, 19, 26; motors 5, 6, 13, 16, 20, 21; PiTFT buttons 17, 22, 23, 27. No pin is left free.
+# Motor and servo pins match the teammate's wiring (driver_control/controller_all.py).
 MOTOR_PINS = {
     "left": {"in1": 6, "in2": 5, "pwm": 13},
     "right": {"in1": 20, "in2": 21, "pwm": 16},
 }
 MOTOR_STANDBY_PIN = None  # TB6612FNG STBY, if it isn't tied to 3.3V
-MOTOR_INVERT = {"left": False, "right": False}  # calibrate: True for a wheel that spins the wrong way
-MOTOR_PWM_HZ = 50  # calibrate: the Lab 3 code's PWM frequency
+# The right motor is mounted mirrored: it drives forward with IN2 high (teammate's testing/motor.py).
+MOTOR_INVERT = {"left": False, "right": True}
+MOTOR_PWM_HZ = 50  # the Lab 3 code's PWM frequency
 PITFT_BUTTON_PINS = (17, 22, 23, 27)
 PUSH_TO_TALK_PIN = 17  # proposed: a PiTFT button
-ESTOP_PIN = 26  # proposed: the external button wired in the lab
+ESTOP_PIN = 27  # proposed: a PiTFT button (26 is the head tilt servo)
 BUTTON_BOUNCE_MS = 200
 
-# PCA9685 servo board on I2C bus 1.
+# Servo driver: "pigpio" (servos wired straight to GPIO pins, as on the robot) or "pca9685" (I2C board).
+# pigpio needs its daemon running: `sudo pigpiod`.
+SERVO_DRIVER = "pigpio"
+SERVO_HZ = 50
+# Pulse width at angle 0 and 180. These are the teammate's numbers, so the angles below match theirs.
+# The SG92R turns only about 90-100 degrees over this range, so an "angle" isn't a real degree.
+SERVO_PULSE_US = (1000, 2000)
+SERVO_OFF_DELAY = 0.5  # pigpio: at exit, stop the pulses this long after the rest pose so the servos go limp
+# PCA9685 servo board on I2C bus 1 (not on the robot: the servos use GPIO pins).
 PCA9685_ADDRESS = 0x40
 I2C_BUS = 1
-SERVO_HZ = 50
-SERVO_PULSE_US = (500, 2400)  # calibrate: SG92R pulse width at 0 and 180 degrees
 
 # Speech: "espeak" or "log".
 SPEECH = os.environ.get("WALLE_SPEECH", "espeak")
 ESPEAK_COMMAND = os.environ.get("WALLE_ESPEAK", "espeak-ng")
 ESPEAK_ARGS = ["-v", "en-us", "-p", "70", "-s", "150"]  # a higher pitch fits WALL-E
+# Loudness of the robot's speech (espeak -a, 0-200). 200 is the loudest: with the 3.5mm jack at PCM 90%,
+# the default (100) was too quiet to hear. Set the final loudness with the speaker's dial. Only the
+# speaker uses it: eval_voice keeps the default, because whisper misheard the louder test speech.
+ESPEAK_AMPLITUDE = 200
 # ALSA devices by name, because card numbers can change after a reboot (`aplay -L`, `arecord -L`).
-SPEAKER_DEVICE = os.environ.get("WALLE_SPEAKER")  # None plays on the default device
+# The robot's speaker is on the Pi's 3.5mm jack. None plays on the default device (laptop).
+SPEAKER_DEVICE = os.environ.get(
+    "WALLE_SPEAKER", "plughw:CARD=Headphones,DEV=0" if os.path.exists("/proc/asound/Headphones") else None
+)
 MIC_DEVICE = os.environ.get("WALLE_MIC", "plughw:CARD=Device,DEV=0")  # USB mic (MI-305) on the Pi
 
 # Voice input. Microphone: "arecord" (Pi), "sounddevice" (laptop), "file" (replays MIC_FILE), "none" (off).
@@ -92,16 +108,34 @@ LLM_HISTORY_TURNS = 2
 TICK_SECONDS = 0.05
 
 # Wheels
-DRIVE_SPEED = 0.6  # calibrate: motor power from -1 to 1
+DRIVE_SPEED = 1.0  # calibrate: motor power from -1 to 1 (the teammate tested at full power)
 TURN_SECONDS_PER_DEGREE = 1 / 90  # calibrate: time to turn 1 degree in place
 
-# Servos on the PCA9685. Angles are logical: for shoulders, 0 is arm down and 180 is arm up.
-# "inverted" flips the direction for a servo that is mounted mirrored.
+# Servos. "channel" is the BCM GPIO pin with pigpio, or the board channel with the PCA9685.
+# "min", "max", and "rest" are logical angles. For shoulders, 90 is the arm straight forward
+# (horizontal) and 180 is straight up. The arms can't go below horizontal with the servo horns as
+# mounted, so they rest horizontal.
+# "map" gives two {logical angle: servo angle} points; angles in between are interpolated, which
+# also covers servos mounted mirrored. Without "map" the logical angle is sent as is.
+# Head limits are the teammate's (driver_control/controller_all.py); their arm limits are -20 to 175.
+# Head pan angle that faces straight ahead (measured 2026-11-30; 90 looked a little left).
+# Larger pan angles turn the head to the robot's left. Pan gestures are built around this angle.
+HEAD_PAN_CENTER = 55
 SERVOS = {
-    "head_pan": {"channel": 0, "min": 30, "max": 150, "rest": 90, "inverted": False},  # calibrate
-    "head_tilt": {"channel": 1, "min": 60, "max": 120, "rest": 90, "inverted": False},  # calibrate
-    "left_shoulder": {"channel": 2, "min": 0, "max": 180, "rest": 0, "inverted": False},  # calibrate
-    "right_shoulder": {"channel": 3, "min": 0, "max": 180, "rest": 0, "inverted": True},  # calibrate
+    "head_pan": {"channel": 4, "min": -10, "max": 135, "rest": HEAD_PAN_CENTER},
+    "head_tilt": {"channel": 26, "min": 50, "max": 105, "rest": 90},
+    # Left arm measured 2026-11-30: servo 175 is horizontal, 30 is straight up.
+    "left_shoulder": {"channel": 12, "min": 90, "max": 180, "rest": 90, "map": {90: 175, 180: 30}},
+    # Right arm (mounted mirrored) measured 2026-11-30: servo -30 is horizontal, 100 is straight up.
+    "right_shoulder": {"channel": 19, "min": 90, "max": 180, "rest": 90, "map": {90: -30, 180: 100}},
+}
+# Servo angles the teammate allowed, so a wrong "map" can't push a servo past them. The right arm
+# goes down to -30 (horizontal, checked on the robot without touching the body); the teammate stopped at -20.
+SERVO_SAFE_RANGE = {
+    "head_pan": (-10, 135),
+    "head_tilt": (50, 105),
+    "left_shoulder": (-20, 175),
+    "right_shoulder": (-30, 175),
 }
 HEAD_SERVOS = ("head_pan", "head_tilt")
 ARM_SERVOS = ("left_shoulder", "right_shoulder")
@@ -119,6 +153,10 @@ ARM_GESTURES = {
     "point": [({"right_shoulder": 90}, 1.5)],
 }
 ARM_SETTLE_SECONDS = 0.5
+# Arm poses move at most this many logical degrees per second (about real degrees for the arms), in
+# steps every SERVO_STEP_SECONDS. At full servo speed the arms overshoot and wobble. calibrate
+ARM_SPEED = 150
+SERVO_STEP_SECONDS = 0.02
 HEAD_GESTURES = {
     "nod": [
         ({"head_tilt": 75}, 0.25),
@@ -127,29 +165,31 @@ HEAD_GESTURES = {
         ({"head_tilt": 90}, 0.25),
     ],
     "shake_head": [
-        ({"head_pan": 65}, 0.25),
-        ({"head_pan": 115}, 0.25),
-        ({"head_pan": 65}, 0.25),
-        ({"head_pan": 90}, 0.25),
+        ({"head_pan": HEAD_PAN_CENTER - 25}, 0.25),
+        ({"head_pan": HEAD_PAN_CENTER + 25}, 0.25),
+        ({"head_pan": HEAD_PAN_CENTER - 25}, 0.25),
+        ({"head_pan": HEAD_PAN_CENTER}, 0.25),
     ],
     "look_around": [
-        ({"head_pan": 45}, 0.6),
-        ({"head_pan": 135}, 0.8),
-        ({"head_pan": 90}, 0.5),
+        ({"head_pan": HEAD_PAN_CENTER - 45}, 0.6),
+        ({"head_pan": HEAD_PAN_CENTER + 45}, 0.8),
+        ({"head_pan": HEAD_PAN_CENTER}, 0.5),
     ],
 }
-# A head tilt that shows the robot is thinking while the LLM runs.
-THINKING_POSE = {"head_pan": 100, "head_tilt": 105}
+# A head tilt that shows the robot is thinking while the LLM runs (a little left, looking down).
+THINKING_POSE = {"head_pan": HEAD_PAN_CENTER + 10, "head_tilt": 105}
 
 # Dance: wiggle left and right while swinging the arms, then cheer.
 DANCE_WIGGLES = 3
 DANCE_WIGGLE_SECONDS = 0.4
 DANCE_ARM_HIGH = 150  # calibrate
-DANCE_ARM_LOW = 30  # calibrate
+DANCE_ARM_LOW = 90  # horizontal: the arms can't go lower
 
 # Ultrasonic sensor (HC-SR04): stops forward driving near obstacles.
-# Proposed free pins, to agree with the teammate. Echo is 5V, so it needs the 10k+10k divider.
-ULTRASONIC_PINS = {"trigger": 4, "echo": 12}
+# Not used on the robot (no free pins), so motion always uses the mock sensor: nothing is in the way
+# unless "!distance <cm>" is typed. To wire one, set {"trigger": pin, "echo": pin}; echo is 5V and
+# needs the 10k+10k divider.
+ULTRASONIC_PINS = None
 STOP_DISTANCE_CM = 20
 ULTRASONIC_INTERVAL = 0.06  # seconds between pings; the HC-SR04 needs about 60 ms
 ULTRASONIC_CONFIRM_READINGS = 2  # readings in a row below STOP_DISTANCE_CM, so one bad echo doesn't stop the robot
@@ -158,14 +198,22 @@ ULTRASONIC_CONFIRM_READINGS = 2  # readings in a row below STOP_DISTANCE_CM, so 
 CAMERA = os.environ.get("WALLE_CAMERA", "picamera2" if sys.platform.startswith("linux") else "opencv")
 CAMERA_INDEX = 0  # OpenCV webcam number
 CAMERA_SIZE = (320, 240)
-CAMERA_FLIP = False  # calibrate: True if the camera is mounted upside down
-CAMERA_FOV = (66, 41)  # degrees (horizontal, vertical) for the Camera Module 3 standard lens
+# Degrees to turn the Pi camera's image clockwise: 0, 90, 180, or 270. The camera is mounted on its
+# side: in a test frame (2026-11-30) the ceiling was on the right, so 270 makes it upright. calibrate
+CAMERA_ROTATE = 270
+# Camera Module 3 sensor mode. The 2x2 binned mode sees the whole sensor; the mode picamera2 picks for
+# small images crops the view to 2/3.
+CAMERA_SENSOR_SIZE = (2304, 1296)
+# Degrees (horizontal, vertical) of the final image. The lens sees 66x41; a 4:3 image is cropped from
+# the 16:9 sensor, and a 90-degree turn swaps the axes (measured ScalerCrop: 1944x2592 of 4608x2592).
+CAMERA_FOV = (41, 31) if CAMERA_ROTATE in (90, 270) else (53, 41)
 FACE_CASCADE = os.environ.get("WALLE_FACE_CASCADE")  # None searches the usual places (see walle/tracking.py)
 TRACK_GAIN = 0.5  # calibrate: share of the angle error corrected each frame
 TRACK_DEADBAND = 0.08  # ignore errors smaller than this share of half the frame
 TRACK_MAX_STEP = 8  # degrees per frame
-PAN_SIGN = 1  # calibrate: 1 if a larger pan angle turns toward the right of the image, else -1
-TILT_SIGN = 1  # calibrate: 1 if a larger tilt angle looks toward the bottom of the image, else -1
+# Measured 2026-11-30: pan 120 looked to the robot's left (left of the image), tilt 60 looked up.
+PAN_SIGN = -1  # 1 if a larger pan angle turns toward the right of the image, else -1
+TILT_SIGN = 1  # 1 if a larger tilt angle looks toward the bottom of the image, else -1
 FACE_LOST_SECONDS = 2.0  # start scanning after this long without a face
 SCAN_SPEED = 20  # degrees per second while scanning for a face
 SCAN_MARGIN = 10  # degrees kept away from the pan limits while scanning

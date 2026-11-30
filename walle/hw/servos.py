@@ -1,6 +1,6 @@
-"""Servos on the PCA9685 board.
+"""Servos, driven by pigpio on GPIO pins (the robot) or by a PCA9685 board (config.SERVO_DRIVER).
 
-The board is initialized once by main.py (init_board). Each process then controls only
+main.py calls init_board once before the processes start. Each process then controls only
 its own servos through a ServoGroup, so vision and motion never touch each other's channels.
 """
 
@@ -26,19 +26,33 @@ def clamp_angle(name, angle):
 
 
 def channel_angle(name, angle):
-    """Convert a logical angle into the angle sent to the servo channel."""
-    return 180 - angle if config.SERVOS[name]["inverted"] else angle
+    """Convert a logical angle into the angle sent to the servo, kept inside SERVO_SAFE_RANGE."""
+    points = config.SERVOS[name].get("map")
+    if points:
+        (logical_a, servo_a), (logical_b, servo_b) = sorted(points.items())
+        angle = servo_a + (angle - logical_a) * (servo_b - servo_a) / (logical_b - logical_a)
+    low, high = config.SERVO_SAFE_RANGE.get(name, (0, 180))
+    return max(low, min(high, angle))
+
+
+def pulse_us(angle):
+    """Pulse width in microseconds for a channel angle (0 to 180, or a little beyond)."""
+    low, high = config.SERVO_PULSE_US
+    return low + (high - low) * angle / 180
 
 
 def pulse_ticks(angle):
     """PCA9685 counter value (out of 4096 per period) for a channel angle from 0 to 180."""
-    low, high = config.SERVO_PULSE_US
-    pulse_us = low + (high - low) * angle / 180
-    return round(pulse_us * 4096 * config.SERVO_HZ / 1_000_000)
+    return round(pulse_us(angle) * 4096 * config.SERVO_HZ / 1_000_000)
 
 
 def prescale_value():
     return round(OSCILLATOR_HZ / (4096 * config.SERVO_HZ)) - 1
+
+
+def smoothstep(share):
+    """S-curve from 0 to 1: slow at both ends, with zero speed at the start and the end."""
+    return share * share * (3 - 2 * share)
 
 
 class MockBoard:
@@ -84,10 +98,58 @@ class Pca9685Board:
         self._bus.close()
 
 
+def _connect_pigpio():
+    import pigpio
+
+    pi = pigpio.pi()
+    if not pi.connected:
+        raise OSError("can't reach the pigpio daemon. Start it with: sudo pigpiod")
+    return pi
+
+
+class PigpioBoard:
+    """Servos wired straight to GPIO pins. The pigpio daemon times the pulses with DMA, so they stay
+    steady while the CPU is busy. Each process opens its own connection; "channel" is the GPIO pin."""
+
+    def __init__(self, pi=None, sleep=time.sleep):
+        self._pi = pi if pi is not None else _connect_pigpio()
+        self._sleep = sleep
+        self._pins = set()
+
+    def set_angle(self, channel, angle):
+        self._pi.set_servo_pulsewidth(channel, round(pulse_us(angle)))
+        self._pins.add(channel)
+
+    def close(self):
+        """Let the servos reach their last angle, then stop the pulses so they go limp.
+
+        pigpiod keeps sending pulses after a program exits, which would hold the servos (and buzz) forever.
+        """
+        if self._pins:
+            self._sleep(config.SERVO_OFF_DELAY)
+            for pin in sorted(self._pins):
+                self._pi.set_servo_pulsewidth(pin, 0)
+        self._pi.stop()
+
+
+def _check_driver():
+    if config.SERVO_DRIVER not in ("pigpio", "pca9685"):
+        raise ValueError(f'SERVO_DRIVER must be "pigpio" or "pca9685", not {config.SERVO_DRIVER!r}')
+
+
 def init_board():
-    """Set up the board once, before any process starts. Re-initializing resets every channel."""
+    """Prepare the servos once, before any process starts.
+
+    pigpio: check that the daemon is running, so a missing daemon stops main before the processes start.
+    PCA9685: set the frequency. Re-initializing it resets every channel, so only main does it.
+    """
     if config.is_mock("servos"):
         log.info("servo board ready (mock)")
+        return
+    _check_driver()
+    if config.SERVO_DRIVER == "pigpio":
+        PigpioBoard().close()
+        log.info("servo pins ready (pigpio)")
         return
     board = Pca9685Board()
     try:
@@ -99,7 +161,10 @@ def init_board():
 
 def open_board():
     """Open the already-initialized board without resetting it."""
-    return MockBoard() if config.is_mock("servos") else Pca9685Board()
+    if config.is_mock("servos"):
+        return MockBoard()
+    _check_driver()
+    return PigpioBoard() if config.SERVO_DRIVER == "pigpio" else Pca9685Board()
 
 
 class ServoGroup:
@@ -132,6 +197,32 @@ class ServoGroup:
             self._angles[name] = angle
             self._board.set_angle(config.SERVOS[name]["channel"], channel_angle(name, angle))
             log.log(logging.DEBUG if quiet else logging.INFO, "servo %s=%d", name, angle)
+
+    def glide(self, angles, speed, should_stop, sleep=time.sleep, clock=time.monotonic):
+        """Move to angles at an average of `speed` degrees per second, in small steps.
+
+        Servos otherwise turn at full speed, and the arms wobble when they stop. The move follows an
+        S-curve (smoothstep): it starts and ends slowly and peaks at 1.5x `speed` halfway, so the
+        arm doesn't jolt at either end. Returns False as soon as should_stop() is true, leaving the
+        servos where they got to.
+        """
+        for name in angles:
+            if name not in self._names:
+                raise ValueError(f"{name} belongs to another process")
+        start = {name: self.angles[name] for name in angles}
+        target = {name: clamp_angle(name, angle) for name, angle in angles.items()}
+        distance = max((abs(target[name] - start[name]) for name in target), default=0)
+        if speed and distance:
+            began = clock()
+            duration = distance / speed
+            while (share := (clock() - began) / duration) < 1:
+                eased = smoothstep(share)
+                self.move({name: start[name] + (target[name] - start[name]) * eased for name in target}, quiet=True)
+                if should_stop():
+                    return False
+                sleep(config.SERVO_STEP_SECONDS)
+        self.move(target)
+        return True
 
     def rest(self):
         self.move({name: config.SERVOS[name]["rest"] for name in self._names})

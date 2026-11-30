@@ -44,23 +44,33 @@ USB mic is `plughw:CARD=Device,DEV=0`.
 - **CPU.** llama-server and whisper use all 4 cores while they run. Vision pauses tracking then.
 
 ## Hardware status
-| Part | Status | `WALLE_MOCK` |
-|---|---|---|
-| PiTFT (display, buttons) | Connected; display test passed | `buttons` can be real |
-| USB mic | Connected | — |
-| USB speaker | Not connected | use `WALLE_SPEECH=log` until it is |
-| Camera Module 3 | Not connected | use `WALLE_CAMERA=none` |
-| PCA9685 + 4 servos | Not connected (no 0x40 on I2C) | keep `servos` mocked |
-| Motors (TB6612FNG) | Not wired yet | keep `motors` mocked |
-| HC-SR04 | Not wired yet | keep `ultrasonic` mocked |
+Checked on the robot 2026-11-30, starting from the teammate's test code (`driver_control/`,
+`testing/`, untracked: read only, never edit, delete, or commit them).
 
-Proposed pins, not confirmed with the teammate: push-to-talk GPIO 17, e-stop GPIO 26,
-ultrasonic trigger 4 and echo 12. Motor pins come from the Lab 3 code. All pins live in `walle/config.py`.
+| Part | Status |
+|---|---|
+| PiTFT (display; buttons 17/22/23/27, top to bottom) | Display test passed. Buttons read correctly; none used by our code yet |
+| USB mic (TI PCM2902, shows as "C-Media USB PnP") | Connected, capture only |
+| Speaker | 3.5mm jack (`SPEAKER_DEVICE` default), works with `ESPEAK_AMPLITUDE = 200`, PCM 90%, dial up. The user should run `sudo alsactl store` to keep PCM 90% |
+| Camera Module 3 | Connected, mounted on its side: `CAMERA_ROTATE = 270` gives an upright frame. Full-view sensor mode, FOV about 41x31 |
+| Head servos (GPIO 4 pan, 26 tilt, pigpio) | Work. Straight ahead is pan 55 (`HEAD_PAN_CENTER`); larger pan looks left (`PAN_SIGN = -1`), larger tilt looks down |
+| Arm servos (GPIO 12 left, 19 right, pigpio) | Work. They can't go below horizontal, so they rest horizontal. `map`: left 175 = horizontal, 30 = up; right -30 = horizontal, 100 = up. Arms glide on an S-curve at `ARM_SPEED = 150` to stop the wobble |
+| Motors (TB6612FNG, Lab 3 pins) | Work with our code (wheels off the ground): forward, back, left, right all correct. `DRIVE_SPEED = 1.0`. Turn timing not measured yet |
+| HC-SR04 | Not used (no free pins); motion always uses the mock sensor |
+| Switch Pro Controller | Paired over Bluetooth (`/dev/input/js0`). No code for it yet |
+
+- pigpiod isn't a service yet: after every reboot the user runs `sudo pigpiod` (needed for servos).
+- Every GPIO pin is in use (list at the top of the GPIO section in `walle/config.py`).
+- Agreed controls (not built yet): controller A button = push-to-talk; PiTFT button 17 (top) switches
+  between controller driving and voice; button 27 (bottom) = e-stop (`ESTOP_PIN`). The teammate's
+  controller mapping (left stick up = forward, right = turn right) is the reference.
 
 ## What's done
 Steps 1-9 are written and tested on the laptop (428 pytest tests pass there). The real
 drivers (motors, PCA9685, buttons, HC-SR04) are tested only against fake GPIO and I2C.
 On the Pi so far: install (`deploy/setup_pi.sh`) finished, and the PiTFT test image looked right.
+On 2026-11-30 the drivers were matched to the robot's wiring (pigpio servos, camera rotation,
+speaker loudness) and checked on the hardware; 459 tests pass on the Pi.
 
 Key results to keep in mind (laptop, typed input unless noted):
 - Command understanding: 97% on the main 30 commands, 85% on 40 new phrasings before tuning.
@@ -91,12 +101,14 @@ Key results to keep in mind (laptop, typed input unless noted):
    mark while thinking, twinkling stars, a talking mouth while speaking. Keep drawing in
    `walle/hw/display.py`, keep timing logic pure and tested, and check it in a laptop-style
    preview (save frames as images) before trying it on the PiTFT.
-3. **Bring up hardware as it gets wired.** Remove each part from `WALLE_MOCK` once it's
-   connected, and calibrate the `config.py` values marked "calibrate" (servo limits and
-   directions, motor directions, turn timing, tracking gains, `CAMERA_FLIP`). Check that
-   `systemctl stop walle` stops the motors (the unit uses `KillMode=mixed` for this).
-4. **Run at boot** once it works: `sudo systemctl enable --now walle-llm walle`, with
-   `WALLE_MOCK` in `walle.service` set to match what's wired.
+3. **Finish the hardware bring-up.** Pins, directions, servo maps, and speaker are calibrated
+   (see Hardware status). Still to do on the robot: `TURN_SECONDS_PER_DEGREE` on the floor,
+   tracking gains with the camera on the head, a full run with `WALLE_MOCK=ultrasonic`, and
+   checking that `systemctl stop walle` stops the motors (`KillMode=mixed`).
+4. **Controller mode.** Drive with the Pro Controller (see the agreed controls above); design it
+   with the user first.
+5. **Run at boot** once it works: `sudo systemctl enable --now walle-llm walle`, with
+   `WALLE_MOCK` in `walle.service` set to match what's wired, and a pigpiod service.
 
 ## Known issues (backlog)
 - Chat says "I don't know." too often (for example "Tell me something interesting.") and

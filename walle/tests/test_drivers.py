@@ -8,8 +8,8 @@ from walle import config
 from walle.hw import servos
 from walle.hw.buttons import GpioButton
 from walle.hw.motor import GpioMotors
-from walle.hw.servos import Pca9685Board, pulse_ticks, prescale_value
-from walle.hw.ultrasonic import Hcsr04, echo_to_cm
+from walle.hw.servos import Pca9685Board, PigpioBoard, pulse_ticks, pulse_us, prescale_value
+from walle.hw.ultrasonic import Hcsr04, MockUltrasonic, echo_to_cm, open_ultrasonic
 
 
 class FakePwm:
@@ -84,7 +84,8 @@ def test_motors_use_bcm_pins_and_start_stopped():
         assert gpio.pwms[pins["pwm"]].frequency == config.MOTOR_PWM_HZ
 
 
-def test_motors_set_direction_and_power():
+def test_motors_set_direction_and_power(monkeypatch):
+    monkeypatch.setattr(config, "MOTOR_INVERT", {"left": False, "right": False})
     gpio = FakeGpio()
     motors = GpioMotors(gpio)
     motors.drive(0.6, -0.3)
@@ -92,6 +93,30 @@ def test_motors_set_direction_and_power():
     assert (gpio.levels[RIGHT["in1"]], gpio.levels[RIGHT["in2"]]) == (0, 1)
     assert gpio.pwms[LEFT["pwm"]].duty == pytest.approx(60)
     assert gpio.pwms[RIGHT["pwm"]].duty == pytest.approx(30)
+
+
+def test_mirrored_right_motor_drives_forward_with_in2_high():
+    # The teammate's testing/motor.py drives forward with motor_a(1), motor_b(-1).
+    assert config.MOTOR_INVERT == {"left": False, "right": True}
+    gpio = FakeGpio()
+    GpioMotors(gpio).drive(1, 1)
+    assert (gpio.levels[LEFT["in1"]], gpio.levels[LEFT["in2"]]) == (1, 0)
+    assert (gpio.levels[RIGHT["in1"]], gpio.levels[RIGHT["in2"]]) == (0, 1)
+
+
+# The teammate's controller code, checked on the robot: stick up drives forward, right turns right.
+# motor_a/motor_b(d) set IN1 = (d == 1) and IN2 = (d == -1); A is the left wheel, B the right.
+TEAMMATE_DRIVES = {"forward": (1, -1), "backward": (-1, 1), "turn_left": (-1, -1), "turn_right": (1, 1)}
+
+
+@pytest.mark.parametrize("name, speeds", [
+    ("forward", (1, 1)), ("backward", (-1, -1)), ("turn_left", (-1, 1)), ("turn_right", (1, -1)),
+])
+def test_wheel_pins_match_the_teammates_tested_controller(name, speeds):
+    gpio = FakeGpio()
+    GpioMotors(gpio).drive(*speeds)
+    for pins, direction in zip((LEFT, RIGHT), TEAMMATE_DRIVES[name]):
+        assert (gpio.levels[pins["in1"]], gpio.levels[pins["in2"]]) == (int(direction == 1), int(direction == -1))
 
 
 def test_motors_brake_on_stop():
@@ -138,9 +163,68 @@ def test_prescale_for_50_hz():
     assert prescale_value() == 121
 
 
-@pytest.mark.parametrize("angle, pulse_us", [(0, 500), (90, 1450), (180, 2400)])
-def test_pulse_ticks(angle, pulse_us):
-    assert pulse_ticks(angle) == round(pulse_us * 4096 / 20000)
+@pytest.mark.parametrize("angle, expected_us", [(0, 500), (90, 1450), (180, 2400)])
+def test_pulse_ticks(monkeypatch, angle, expected_us):
+    monkeypatch.setattr(config, "SERVO_PULSE_US", (500, 2400))
+    assert pulse_ticks(angle) == round(expected_us * 4096 / 20000)
+
+
+def test_pulse_us_uses_the_teammates_range():
+    # The teammate's code sends 1000 us at 0 and 2000 us at 180, and allows angles a little below 0.
+    assert config.SERVO_PULSE_US == (1000, 2000)
+    assert (pulse_us(0), pulse_us(90), pulse_us(180)) == (1000, 1500, 2000)
+    assert pulse_us(-18) == 900
+
+
+class FakePigpio:
+    def __init__(self):
+        self.pulses = []
+        self.stopped = False
+
+    def set_servo_pulsewidth(self, pin, width):
+        self.pulses.append((pin, width))
+
+    def stop(self):
+        self.stopped = True
+
+
+def test_pigpio_board_sends_pulse_widths_to_pins():
+    pi = FakePigpio()
+    PigpioBoard(pi).set_angle(19, 45)
+    assert pi.pulses == [(19, 1250)]
+
+
+def test_pigpio_board_turns_pulses_off_after_the_last_move():
+    pi = FakePigpio()
+    sleeps = []
+    board = PigpioBoard(pi, sleep=sleeps.append)
+    group = servos.ServoGroup(config.ARM_SERVOS, board=board)
+    group.move({"left_shoulder": 90, "right_shoulder": 90})
+    group.close()
+    pins = sorted(config.SERVOS[name]["channel"] for name in config.ARM_SERVOS)
+    assert sleeps == [config.SERVO_OFF_DELAY]
+    assert pi.pulses[-2:] == [(pin, 0) for pin in pins]
+    assert pi.stopped
+
+
+def test_pigpio_board_without_moves_closes_at_once():
+    pi = FakePigpio()
+    PigpioBoard(pi, sleep=lambda s: pytest.fail("slept")).close()
+    assert pi.pulses == [] and pi.stopped
+
+
+def test_servo_pins_match_the_teammates_wiring():
+    pins = {name: spec["channel"] for name, spec in config.SERVOS.items()}
+    assert pins == {"head_pan": 4, "head_tilt": 26, "left_shoulder": 12, "right_shoulder": 19}
+    used = {pin for pins in config.MOTOR_PINS.values() for pin in pins.values()} | set(config.PITFT_BUTTON_PINS)
+    assert not used & set(pins.values())
+
+
+def test_unknown_servo_driver_is_refused(monkeypatch):
+    monkeypatch.setattr(config, "MOCK_DEVICES", frozenset())
+    monkeypatch.setattr(config, "SERVO_DRIVER", "smbus")
+    with pytest.raises(ValueError):
+        servos.open_board()
 
 
 def test_board_initialize_sets_frequency_and_turns_outputs_off():
@@ -222,12 +306,30 @@ class Clock:
         self.now += seconds
 
 
+@pytest.fixture
+def ultrasonic_pins(monkeypatch):
+    monkeypatch.setattr(config, "ULTRASONIC_PINS", {"trigger": 14, "echo": 15})
+
+
+def test_ultrasonic_without_pins_uses_the_mock(monkeypatch):
+    monkeypatch.setattr(config, "MOCK_DEVICES", frozenset())
+    monkeypatch.setattr(config, "ULTRASONIC_PINS", None)
+
+    class Channels:
+        fake_distance = type("Value", (), {"value": -1})()
+
+    sensor = open_ultrasonic(Channels())
+    assert isinstance(sensor, MockUltrasonic) and sensor.distance_cm() is None
+
+
+@pytest.mark.usefixtures("ultrasonic_pins")
 def test_hcsr04_measures_the_echo_length():
     clock = Clock()
     sensor = Hcsr04(EchoGpio(clock, high_seconds=20 * 2 / 34300), clock=clock, sleep=clock.sleep)
     assert sensor.distance_cm() == pytest.approx(20, abs=0.5)
 
 
+@pytest.mark.usefixtures("ultrasonic_pins")
 def test_hcsr04_returns_none_without_an_echo():
     clock = Clock()
     sensor = Hcsr04(EchoGpio(clock, high_seconds=None), clock=clock, sleep=clock.sleep)

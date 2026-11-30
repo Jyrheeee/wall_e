@@ -50,7 +50,8 @@ def test_track_step_turns_toward_the_face():
     assert (angles["head_tilt"] - 90) * config.TILT_SIGN < 0
 
 
-def test_track_step_limits_each_move():
+def test_track_step_limits_each_move(monkeypatch):
+    monkeypatch.setattr(config, "TRACK_MAX_STEP", 3)
     angles = track_step(CENTER, (1, 1))
     assert abs(angles["head_pan"] - 90) == config.TRACK_MAX_STEP
     assert abs(angles["head_tilt"] - 90) == config.TRACK_MAX_STEP
@@ -128,7 +129,7 @@ def test_servo_group_reports_its_angles():
             pass
 
     head = ServoGroup(config.HEAD_SERVOS, board=Board())
-    assert head.angles == {"head_pan": 90, "head_tilt": 90}
+    assert head.angles == {name: config.SERVOS[name]["rest"] for name in config.HEAD_SERVOS}
     head.move({"head_pan": 100.4}, quiet=True)
     assert head.angles["head_pan"] == 100
 

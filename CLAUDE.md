@@ -29,7 +29,7 @@ Laptop downloads (not in git): whisper.cpp Windows binaries in `tools/whisper/` 
 - **Calibration values only in `config.py`.** This covers pins, servo channels and angle limits, turn timing, and tracking gains. They can't be measured until the Pi and parts arrive, so changing them must not require changing other code.
 - **Keep logic separate from I/O.** Tracking math, action sequencing, and LLM post-processing are pure functions tested with pytest, without hardware or a model.
 - **One owner per hardware.** Vision owns the head servos; motion owns the wheels and arm servos. Other processes send requests through queues.
-- **Initialize the PCA9685 once, in `main.py`.** Processes write only to their own channels and never re-initialize the board.
+- **Servos go through `walle/hw/servos.py`.** On the robot they're wired to GPIO pins and driven by the pigpio daemon (`SERVO_DRIVER = "pigpio"`, start it with `sudo pigpiod`); the PCA9685 driver stays for reference. `main.py` calls `init_board()` once; processes write only to their own servos.
 - **Every process loop checks `estop`.** On exit, a process stops its motors, centers its servos, and releases GPIO.
 - **Motion runs every command's actions in order.** Brain numbers each command (`command_id`) and sends it to motion, which forwards head gestures to vision, so "turn left and nod" keeps its order. Motion and vision stop anything older than the newest number. Chat and math answers aren't commands: their nod or head shake goes straight to vision and never interrupts motion.
 - **Main reads input only after every process reports ready.** On Windows, a pending read on the inherited stdin pipe blocks child processes from starting.

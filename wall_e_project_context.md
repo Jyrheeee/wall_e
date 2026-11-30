@@ -42,8 +42,7 @@ Last updated: 2026-11-06
 | **Total** | | **$102.55** | |
 
 ### Hardware rules (agreed design)
-- **Servos**: all 4 on PCA9685 over I2C (SDA GPIO2, SCL GPIO3, address 0x40). Enable I2C in `raspi-config`.
-  - Channel map (proposed): ch0 = head pan, ch1 = head tilt, ch2 = left shoulder, ch3 = right shoulder
+- **Servos** (as wired by the teammate, 2026-11-30): straight to GPIO pins, driven by pigpio (`sudo pigpiod`), 1000-2000 us for "angle" 0-180. Head pan GPIO 4 (-10 to 135), head tilt 26 (50 to 105), left arm 12, right arm 19 (-20 to 175). The PCA9685 isn't used.
 - **Servo power**: separate 4xAA NiMH pack into the PCA9685 V+ terminal. Only GND is shared with the Pi. Never power servos from the Pi 5V pin (current spikes reboot the Pi).
 - **Audio**: USB mic and USB speaker only (no 3.5mm jack). The USB mic is connected (MI-305, PCM2902 codec, ALSA card 3 on 2026-11-16; it also shows a playback device). The USB speaker isn't connected yet. Card numbers can change, so select devices by ALSA name (`aplay -L`, `arecord -L`). The mic is `plughw:CARD=Device,DEV=0`. The USB speaker may also be a generic "USB PnP Sound Device", so check that the two get distinct names once it's plugged in.
 - **Camera** is mounted on the head near the eyes, so it moves with the pan/tilt servos (closed-loop tracking: keep the face at the image center).
@@ -327,7 +326,7 @@ sudo systemctl enable --now walle-llm walle     # run at boot
 
 ### Needs the Pi and parts
 - Real latency and memory use, and the final model choice
-- Servo angles, turn calibration, tracking gains (`TRACK_GAIN`, `PAN_SIGN`, `TILT_SIGN`, `CAMERA_FLIP`), pin map
+- Servo angles, turn calibration, tracking gains (`TRACK_GAIN`; `PAN_SIGN`, `TILT_SIGN`, `CAMERA_ROTATE` and the pin map were set on 2026-11-30)
 - Face tracking fps on the Pi (target 10+) and time to re-center a face; picamera2 is untested because no camera is attached yet
 - PiTFT output and real hardware drivers. The framebuffer format matches (fb0, RGB565); the test image's orientation still needs checking because of `rotate=90`.
 - Speech recognition accuracy with the USB mic and a person speaking; `SILENCE_RMS` calibration; whisper time on the Pi. Build whisper.cpp on the Pi (`-j2`) and download `ggml-tiny.en.bin`.

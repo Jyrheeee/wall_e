@@ -60,6 +60,10 @@ class FakeArms:
     def move(self, angles):
         self.moves.append(angles)
 
+    def glide(self, angles, speed, should_stop, sleep=None, clock=None):
+        self.moves.append(angles)
+        return True
+
     def rest(self):
         pass
 

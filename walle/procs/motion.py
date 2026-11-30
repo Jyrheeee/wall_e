@@ -148,10 +148,15 @@ def run_plan(steps, motors, arms, send_head, should_stop, obstacle=None, sleep=t
             watch_obstacle = obstacle is not None and _drives_forward(step)
             if watch_obstacle:
                 obstacle.reset()
+            seconds = step.seconds
             if isinstance(step, Wheels):
                 motors.drive(step.left, step.right)
             elif isinstance(step, Pose):
-                arms.move(step.angles)
+                # Glide to the pose, then hold it for whatever is left of the step.
+                began = clock()
+                if not arms.glide(step.angles, config.ARM_SPEED, should_stop, sleep, clock):
+                    return STOPPED
+                seconds = max(0.0, step.seconds - (clock() - began))
             else:
                 send_head(step.gesture)
 
@@ -165,7 +170,7 @@ def run_plan(steps, motors, arms, send_head, should_stop, obstacle=None, sleep=t
                     return True
                 return False
 
-            if not wait(step.seconds, stop_or_obstacle, sleep, clock=clock):
+            if not wait(seconds, stop_or_obstacle, sleep, clock=clock):
                 return BLOCKED if hit else STOPPED
         return DONE
     finally:

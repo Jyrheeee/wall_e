@@ -44,6 +44,10 @@ class FakeArms:
     def move(self, angles):
         self.moves.append(angles)
 
+    def glide(self, angles, speed, should_stop, sleep=None, clock=None):
+        self.moves.append(angles)
+        return True
+
     def rest(self):
         self.rested += 1
 
@@ -202,14 +206,45 @@ def test_play_keyframes_stops_early():
     assert arms.moves == [{"right_shoulder": 160}]
 
 
-@pytest.mark.parametrize("name, angle, expected", [("head_pan", 10, 30), ("head_pan", 200, 150), ("head_tilt", 89.6, 90)])
+@pytest.mark.parametrize("name, angle, expected", [("head_pan", -50, "min"), ("head_pan", 200, "max"), ("head_tilt", 89.6, 90)])
 def test_clamp_angle(name, angle, expected):
+    expected = config.SERVOS[name].get(expected, expected)
     assert clamp_angle(name, angle) == expected
 
 
-def test_inverted_servo_flips_channel_angle():
-    assert channel_angle("right_shoulder", 30) == 150
-    assert channel_angle("left_shoulder", 30) == 30
+def test_left_arm_map_matches_the_measurement(monkeypatch):
+    # Measured: servo 175 is horizontal (logical 90), 30 is straight up (logical 180).
+    assert channel_angle("left_shoulder", 90) == 175
+    assert channel_angle("left_shoulder", 180) == 30
+    assert channel_angle("left_shoulder", 135) == pytest.approx(102.5)
+
+
+def test_mirrored_map_is_interpolated(monkeypatch):
+    spec = {**config.SERVOS["right_shoulder"], "map": {90: 5, 180: 150}}
+    monkeypatch.setitem(config.SERVOS, "right_shoulder", spec)
+    assert channel_angle("right_shoulder", 120) == pytest.approx(5 + 30 * 145 / 90)
+
+
+def test_head_servos_send_the_logical_angle():
+    assert channel_angle("head_pan", 70) == 70
+
+
+def test_servo_angles_stay_in_the_teammates_safe_range(monkeypatch):
+    spec = {**config.SERVOS["left_shoulder"], "map": {90: 300, 180: 30}}
+    monkeypatch.setitem(config.SERVOS, "left_shoulder", spec)
+    assert channel_angle("left_shoulder", 90) == config.SERVO_SAFE_RANGE["left_shoulder"][1]
+
+
+@pytest.mark.parametrize("name", list(config.SERVOS))
+def test_servo_limits_map_inside_the_safe_range(name):
+    spec = config.SERVOS[name]
+    low, high = config.SERVO_SAFE_RANGE[name]
+    points = spec.get("map")
+    for angle in (spec["min"], spec["max"], spec["rest"]):
+        if points:
+            (la, sa), (lb, sb) = sorted(points.items())
+            angle = sa + (angle - la) * (sb - sa) / (lb - la)
+        assert low <= angle <= high
 
 
 def test_servo_group_writes_its_channels_once_per_change():
@@ -220,7 +255,12 @@ def test_servo_group_writes_its_channels_once_per_change():
     arms.rest()
     right = config.SERVOS["right_shoulder"]["channel"]
     left = config.SERVOS["left_shoulder"]["channel"]
-    assert board.writes == [(right, 20), (left, 0), (right, 180)]
+    rest = {name: config.SERVOS[name]["rest"] for name in config.ARM_SERVOS}
+    assert board.writes == [
+        (right, channel_angle("right_shoulder", 160)),
+        (left, channel_angle("left_shoulder", rest["left_shoulder"])),
+        (right, channel_angle("right_shoulder", rest["right_shoulder"])),
+    ]
 
 
 def test_servo_group_refuses_servos_owned_by_another_process():
@@ -349,3 +389,66 @@ def test_toggle_talk_follows_the_user_not_the_event():
     assert not talking and not talk.is_set()
     talking = toggle_talk(talk, talking)
     assert talking and talk.is_set()
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def test_glide_moves_the_arm_in_small_steps():
+    board, clock = RecordingBoard(), FakeClock()
+    arm = ServoGroup(["left_shoulder"], board=board)
+    arm.move({"left_shoulder": 90})
+    board.writes.clear()
+    assert arm.glide({"left_shoulder": 150}, 150, lambda: False, clock.sleep, clock)
+    angles = [arm_angle for _, arm_angle in board.writes]
+    assert angles[-1] == channel_angle("left_shoulder", 150)
+    assert len(angles) > 10
+    # The S-curve peaks at 1.5x the average speed; steps all go the same way.
+    steps = [abs(b - a) for a, b in zip(angles, angles[1:])]
+    servo_per_degree = abs(channel_angle("left_shoulder", 151) - channel_angle("left_shoulder", 150))
+    peak = 1.5 * 150 * config.SERVO_STEP_SECONDS * servo_per_degree
+    assert max(steps) <= peak + 2 * servo_per_degree
+    assert angles == sorted(angles, reverse=angles[0] > angles[-1])
+    # It starts and ends slowly: the first and last steps are smaller than the middle ones.
+    middle = steps[len(steps) // 2]
+    assert steps[0] < middle and steps[-1] < middle
+    assert clock.now == pytest.approx(60 / 150, abs=config.SERVO_STEP_SECONDS)
+
+
+def test_smoothstep_ends_and_middle():
+    from walle.hw.servos import smoothstep
+
+    assert (smoothstep(0), smoothstep(0.5), smoothstep(1)) == (0, 0.5, 1)
+
+
+def test_glide_stops_part_way():
+    board, clock = RecordingBoard(), FakeClock()
+    arm = ServoGroup(["left_shoulder"], board=board)
+    arm.move({"left_shoulder": 90})
+    assert not arm.glide({"left_shoulder": 180}, 150, stop_after(3), clock.sleep, clock)
+    assert 90 < arm.angles["left_shoulder"] < 180
+
+
+def test_glide_without_speed_moves_at_once():
+    board = RecordingBoard()
+    arm = ServoGroup(["left_shoulder"], board=board)
+    assert arm.glide({"left_shoulder": 120}, 0, lambda: pytest.fail("checked stop"))
+    assert board.writes == [(config.SERVOS["left_shoulder"]["channel"], channel_angle("left_shoulder", 120))]
+
+
+def test_pose_step_holds_only_what_is_left_after_the_glide():
+    clock = FakeClock()
+    arms = ServoGroup(config.ARM_SERVOS, board=RecordingBoard())
+    arms.rest()
+    result = run_plan([Pose({"right_shoulder": 150}, 1.0)], FakeMotors(), arms, lambda g: None,
+                      lambda: False, sleep=clock.sleep, clock=clock)
+    assert result == DONE
+    assert clock.now == pytest.approx(1.0, abs=config.SERVO_STEP_SECONDS)

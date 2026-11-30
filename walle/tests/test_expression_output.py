@@ -73,10 +73,13 @@ def test_framebuffer_display_writes_rgb565_and_redraws(tmp_path, monkeypatch):
     assert framebuffer.read_bytes() == image
 
 
+VOICE = ["espeak-ng", *config.ESPEAK_ARGS, "-a", str(config.ESPEAK_AMPLITUDE)]
+
+
 def test_speech_commands_send_text_through_stdin():
-    assert speech_commands("espeak-ng") == [["espeak-ng", *config.ESPEAK_ARGS]]
+    assert speech_commands("espeak-ng") == [VOICE]
     assert speech_commands("espeak-ng", "plughw:2,0") == [
-        ["espeak-ng", *config.ESPEAK_ARGS, "--stdout"],
+        [*VOICE, "--stdout"],
         ["aplay", "-q", "-D", "plughw:2,0"],
     ]
 
@@ -121,7 +124,7 @@ def test_espeak_speaker_writes_text_to_stdin():
     popen = FakePopen()
     EspeakSpeaker(espeak="espeak-ng", popen=popen).say("Hi! -v xx")
     (process,) = popen.started
-    assert process.command == ["espeak-ng", *config.ESPEAK_ARGS]
+    assert process.command == VOICE
     assert process.stdin.written == b"Hi! -v xx"
     assert process.stdin.closed
 

@@ -8,31 +8,47 @@ from walle import config
 log = logging.getLogger(__name__)
 
 
-def _to_gray(frame, conversion):
+ROTATIONS = (0, 90, 180, 270)
+
+
+def capture_size(rotate):
+    """Size to capture so the image is CAMERA_SIZE after turning it `rotate` degrees."""
+    width, height = config.CAMERA_SIZE
+    return (height, width) if rotate in (90, 270) else (width, height)
+
+
+def _to_gray(frame, conversion, rotate=0):
     import cv2
 
     gray = cv2.cvtColor(frame, conversion)
+    if rotate:
+        turns = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+        gray = cv2.rotate(gray, turns[rotate])
     if (gray.shape[1], gray.shape[0]) != config.CAMERA_SIZE:
         gray = cv2.resize(gray, config.CAMERA_SIZE)
-    return cv2.flip(gray, -1) if config.CAMERA_FLIP else gray
+    return gray
 
 
 class PiCamera:
-    """Raspberry Pi Camera Module 3 through picamera2. Not tested on the Pi yet."""
+    """Raspberry Pi Camera Module 3 (on the head) through picamera2, turned by CAMERA_ROTATE."""
 
     def __init__(self):
         import cv2
         from picamera2 import Picamera2
 
+        if config.CAMERA_ROTATE not in ROTATIONS:
+            raise ValueError(f"CAMERA_ROTATE must be one of {ROTATIONS}, not {config.CAMERA_ROTATE!r}")
+        self._rotate = config.CAMERA_ROTATE
         self._conversion = cv2.COLOR_BGR2GRAY  # picamera2's "RGB888" is stored as BGR
         self._camera = Picamera2()
-        self._camera.configure(
-            self._camera.create_video_configuration(main={"size": config.CAMERA_SIZE, "format": "RGB888"})
-        )
+        streams = {"main": {"size": capture_size(self._rotate), "format": "RGB888"}}
+        if config.CAMERA_SENSOR_SIZE:
+            streams["raw"] = {"size": config.CAMERA_SENSOR_SIZE}
+        self._camera.configure(self._camera.create_video_configuration(**streams))
         self._camera.start()
 
     def read(self):
-        return _to_gray(self._camera.capture_array(), self._conversion)
+        return _to_gray(self._camera.capture_array(), self._conversion, self._rotate)
 
     def close(self):
         self._camera.stop()
@@ -40,7 +56,7 @@ class PiCamera:
 
 
 class OpenCvCamera:
-    """A laptop webcam through OpenCV."""
+    """A laptop webcam through OpenCV. It isn't on the head, so CAMERA_ROTATE doesn't apply."""
 
     def __init__(self, index=None):
         import cv2

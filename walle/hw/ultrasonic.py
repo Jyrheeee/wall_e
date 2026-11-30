@@ -33,8 +33,9 @@ class Hcsr04:
     """Times the echo pulse by polling GPIO. Accurate to about a centimeter on the Pi."""
 
     def __init__(self, gpio=None, clock=time.perf_counter, sleep=time.sleep):
-        self._trigger = config.ULTRASONIC_PINS["trigger"]
-        self._echo = config.ULTRASONIC_PINS["echo"]
+        pins = config.ULTRASONIC_PINS or {}
+        self._trigger = pins.get("trigger")
+        self._echo = pins.get("echo")
         if self._trigger is None or self._echo is None:
             raise ValueError("Set ULTRASONIC_PINS in config.py")
         self._gpio = load_gpio(gpio)
@@ -66,6 +67,7 @@ class Hcsr04:
 
 
 def open_ultrasonic(channels):
-    if config.is_mock("ultrasonic"):
+    """The real sensor, or the mock one when it's mocked or not wired (ULTRASONIC_PINS is None)."""
+    if config.is_mock("ultrasonic") or config.ULTRASONIC_PINS is None:
         return MockUltrasonic(channels.fake_distance)
     return Hcsr04()

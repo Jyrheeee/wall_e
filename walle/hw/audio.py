@@ -31,9 +31,10 @@ def find_espeak(command=None):
 
 def speech_commands(espeak, device=None):
     """Commands that speak text read from stdin. Text goes through stdin, never as an argument."""
+    voice = [espeak, *config.ESPEAK_ARGS, "-a", str(config.ESPEAK_AMPLITUDE)]
     if device is None:
-        return [[espeak, *config.ESPEAK_ARGS]]
-    return [[espeak, *config.ESPEAK_ARGS, "--stdout"], ["aplay", "-q", "-D", device]]
+        return [voice]
+    return [[*voice, "--stdout"], ["aplay", "-q", "-D", device]]
 
 
 class LogSpeaker:

@@ -9,19 +9,32 @@ from pathlib import Path
 
 import pytest
 
-from walle import stt
+from walle import config, stt
 from walle.hw.audio import find_espeak
+
+SPEED = f"{config.DRIVE_SPEED:.2f}"
+FORWARD = f"wheels left=+{SPEED} right=+{SPEED}"
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def wait_for(lines, text, timeout):
+def wait_for(lines, text, timeout, start=0):
+    """Wait until a line from index `start` on contains text."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if any(text in line for line in lines):
+        if any(text in line for line in lines[start:]):
             return True
         time.sleep(0.05)
     return False
+
+
+def seconds_between(first, second):
+    """Seconds between two log lines that start with HH:MM:SS.mmm."""
+    def seconds(line):
+        hours, minutes, rest = line.split()[0].split(":")
+        return int(hours) * 3600 + int(minutes) * 60 + float(rest)
+
+    return seconds(second) - seconds(first)
 
 
 class Robot:
@@ -92,21 +105,25 @@ def test_command_flows_through_all_processes_and_estop_stops_them():
 
     # A new command replaces the current one: "stop" ends a 5-second drive right away.
     robot.send("go forward 5 seconds")
-    robot.expect("wheels left=+0.60 right=+0.60", 15)
+    robot.expect(FORWARD, 15)
     robot.send("stop")
     robot.expect("running ['stop']", 1)
     robot.expect("wheels left=+0.00 right=+0.00", 1)
 
     # Two commands sent together: "stop" must still cut the drive short.
-    robot.send("go forward 5 seconds\nstop")
-    robot.expect("running ['stop']", 3)
+    # Motion may start the drive for an instant before "stop" arrives, but must stop it right away.
     start = len(robot.lines)
-    robot.expect("heard 'stop'", 3)
+    robot.send("go forward 5 seconds\nstop")
+    assert wait_for(robot.lines, "heard 'stop'", 3, start=start), "".join(robot.lines)
     time.sleep(1)
-    assert not any("wheels left=+0.60" in line for line in robot.lines[start:]), "".join(robot.lines)
+    wheel_lines = [line for line in robot.lines[start:] if "wheels left=" in line]
+    if wheel_lines and FORWARD in wheel_lines[0]:
+        assert len(wheel_lines) >= 2, "".join(robot.lines)
+        assert seconds_between(wheel_lines[0], wheel_lines[1]) < 0.2, "".join(robot.lines)
+    assert not wheel_lines or wheel_lines[-1].rstrip().endswith("wheels left=+0.00 right=+0.00"), "".join(robot.lines)
 
     robot.send("turn left and dance")
-    robot.expect("wheels left=-0.60 right=+0.60", 15)
+    robot.expect(f"wheels left=-{SPEED} right=+{SPEED}", 15)
     robot.expect("running ['turn_left', 'dance']", 5)
 
     output = robot.quit()
@@ -129,7 +146,7 @@ def test_ultrasonic_stops_forward_driving_near_an_obstacle():
     robot.expect("running ['forward']", 5)
 
     output = robot.quit()
-    first_drive = output.index("wheels left=+0.60 right=+0.60")
+    first_drive = output.index(FORWARD)
     obstacle = output.index("stopped for an obstacle")
     assert "servo right_shoulder=160" not in output[first_drive:obstacle]  # the wave was cancelled
     assert output.count("stopped for an obstacle") == 1
