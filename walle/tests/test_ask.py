@@ -58,7 +58,7 @@ def test_build_prompt_layout():
 
 def test_chat_request_uses_chat_prompt_and_grammar(monkeypatch):
     server = FakeServer(monkeypatch, chat_output("Hi!"))
-    reply = WalleBrain(url="http://robot:1", timeout=7).ask("How are you?")
+    reply = WalleBrain(url="http://robot:1", timeout=7).ask("Do you like music?")
     assert reply == {"say": "Hi!", "actions": [], "mood": "happy", "calc": ""}
 
     request = server.requests[0]
@@ -107,12 +107,12 @@ def test_commands_and_plain_math_do_not_call_the_server(monkeypatch):
 )
 def test_chat_falls_back_when_the_server_fails(monkeypatch, content):
     FakeServer(monkeypatch, content)
-    assert WalleBrain().ask("How are you?") == fallback_reply()
+    assert WalleBrain().ask("Do you like music?") == fallback_reply()
 
 
 @pytest.mark.parametrize(
     "text",
-    ["How are you?", "I have 3 apples and buy 2 more. How many?"],
+    ["Do you like music?", "I have 3 apples and buy 2 more. How many?"],
 )
 def test_ask_falls_back_on_unexpected_server_body(monkeypatch, text):
     monkeypatch.setattr(walle_brain.requests, "post", lambda *a, **k: FakeResponse(["oops"]))

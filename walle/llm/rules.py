@@ -83,6 +83,27 @@ DEGREE_UNITS = frozenset({"degree", "degrees"})
 AMOUNT_WORDS = frozenset({"for", "about", "a", "little", "bit"}) | SECOND_UNITS | DEGREE_UNITS
 PLAIN_MOVE_WORDS = frozenset({"move", "a", "little", "bit", "closer"})
 
+# Small talk the rules answer at once: (phrases, say, mood, head gesture or None). The 0.5B model
+# copied the nearest prompt example ("How are you?" got "I'm WALL-E, a little robot."), and the LLM
+# takes seconds. Only a whole message that is one of these phrases counts, after dropping the
+# robot's name, a greeting in front, and a trailing "today"; anything longer still goes to the LLM.
+SMALL_TALK = (
+    (("how are you", "how are you doing", "how's it going", "how is it going", "how do you feel",
+      "are you okay", "are you ok"), "I'm great, thanks for asking!", "happy", "nod"),
+    (("who are you", "what are you"), "I'm WALL-E, a little robot.", "happy", None),
+    (("what's your name", "what is your name", "whats your name"), "My name is WALL-E!", "happy", None),
+    (("hello", "hi", "hey", "hello there", "hi there", "hey there", "good morning", "good afternoon",
+      "good evening"), "Hello, friend!", "happy", "nod"),
+    (("nice to meet you",), "Nice to meet you too!", "happy", "nod"),
+    (("thank you", "thanks", "thank you very much", "thanks a lot"), "You're welcome!", "happy", "nod"),
+    (("goodbye", "good bye", "bye", "bye bye", "see you", "see you later"), "Bye! See you soon!", "happy", None),
+    (("good job", "great job", "well done", "good robot"), "Thank you!", "excited", "nod"),
+    (("how old are you",), "I'm a brand new robot!", "happy", None),
+)
+SMALL_TALK_REPLIES = {phrase: reply for phrases, *reply in SMALL_TALK for phrase in phrases}
+SMALL_TALK_NAMES = frozenset({"walle", "wally"})
+SMALL_TALK_GREETINGS = ("hi there", "hello there", "hey there", "hi", "hello", "hey")
+
 _ROBOT_NAME = re.compile(r"\bwall[- ]e\b")
 _TOKEN = re.compile(r"\d*\.?\d+|[a-z']+|[+\-*/×÷=]")
 _UNSUPPORTED_CHAR = re.compile(r"[^a-z0-9.,?!'+\-*/×÷=\s]")
@@ -462,12 +483,35 @@ def parse_command(text):
     return actions[:MAX_ACTIONS] or None
 
 
+def small_talk_reply(text):
+    """A fixed reply when the whole text is a small-talk phrase from SMALL_TALK, else None."""
+    words = [word for word in re.sub(r"[^a-z' ]", " ", _normalize(text)).split() if word not in SMALL_TALK_NAMES]
+    if words[-1:] == ["today"]:
+        words = words[:-1]
+    phrase = " ".join(words)
+    found = SMALL_TALK_REPLIES.get(phrase)
+    if found is None:
+        # "Hi, how are you?" answers the question after the greeting.
+        for greeting in SMALL_TALK_GREETINGS:
+            if phrase.startswith(greeting + " "):
+                found = SMALL_TALK_REPLIES.get(phrase[len(greeting) + 1:])
+                break
+    if found is None:
+        return None
+    say, mood, gesture = found
+    return make_reply(say=say, actions=[{"type": gesture}] if gesture else [], mood=mood)
+
+
 def quick_reply(text):
-    """Answer commands and plain arithmetic without the LLM. Returns None for anything else."""
+    """Answer commands, small talk, and plain arithmetic without the LLM. Returns None for anything else."""
     actions = parse_command(text)
     if actions is not None:
         is_happy = any(action["type"] in HAPPY_ACTIONS for action in actions)
         return make_reply(actions=actions, mood="happy" if is_happy else DEFAULT_MOOD)
+
+    chat = small_talk_reply(text)
+    if chat is not None:
+        return chat
 
     expression = extract_math(text)
     if expression is None:

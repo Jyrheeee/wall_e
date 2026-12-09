@@ -65,3 +65,11 @@ def test_wave_goes_from_zero_to_one_and_back():
     assert wave(0.5) == pytest.approx(1.0)
     assert wave(0.25, offset=0.25) == pytest.approx(1.0)
     assert wave(1.0) == pytest.approx(0.0)
+
+
+def test_thinking_face_fills_its_dots_one_by_one_then_blinks():
+    steps = animation("thinking_face")
+    dots = [round(frame.phase * 4) for frame, _ in steps if frame.eyes == 1]
+    assert dots[:8] == [0, 1, 2, 3, 0, 1, 2, 3]
+    assert any(frame.eyes == 0 for frame, _ in steps)
+    assert "thinking_face" not in TALKING_SYMBOLS

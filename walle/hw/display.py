@@ -19,8 +19,12 @@ log = logging.getLogger(__name__)
 BACKGROUND = (15, 15, 15)
 FOREGROUND = (255, 190, 40)  # WALL-E yellow
 SYMBOLS = (
-    "sound_waves", "question_mark", "smile", "stars", "exclamation_mark", "sad_face", "plain_line",
+    "sound_waves", "thinking_face", "question_mark", "smile", "stars", "exclamation_mark", "sad_face",
+    "plain_line",
 )
+# Thought dots of the thinking face: small dots in a row in the top right corner (shares of the screen).
+THOUGHT_DOTS = ((0.80, 0.13), (0.87, 0.13), (0.94, 0.13))
+THOUGHT_DOT_RADIUS = 0.5  # in line widths
 
 
 def _pygame():
@@ -30,10 +34,10 @@ def _pygame():
     return pygame
 
 
-def _draw_eyes(pygame, surface, width, height, radius, openness):
-    """Round eyes; openness 1 is a full circle, 0 a closed slit."""
+def _draw_eyes(pygame, surface, width, height, radius, openness, shift=(0, 0)):
+    """Round eyes; openness 1 is a full circle, 0 a closed slit. shift moves both (pixels)."""
     for x in (0.35, 0.65):
-        center = (int(width * x), int(height * 0.35))
+        center = (int(width * x + shift[0]), int(height * 0.35 + shift[1]))
         if openness >= 1:
             pygame.draw.circle(surface, FOREGROUND, center, radius)
             continue
@@ -41,6 +45,39 @@ def _draw_eyes(pygame, surface, width, height, radius, openness):
         rect = pygame.Rect(0, 0, radius * 2, eye_height)
         rect.center = center
         pygame.draw.ellipse(surface, FOREGROUND, rect)
+
+
+def _draw_lidded_eye(pygame, surface, center, radius):
+    """A round eye with only its top trimmed by a gently curved lid, like a thoughtful half-squint.
+
+    The lid sags a little in the middle (rounded downward) and is level from side to side; a lid
+    that dips toward the nose reads as angry.
+    """
+    pygame.draw.circle(surface, FOREGROUND, center, radius)
+    x, y = center
+    lid = []
+    for index in range(33):
+        t = index / 16 - 1  # -1 at the outer edge (left), 1 at the nose side
+        height = 0.42 + 0.16 * t * t  # share of the radius above the center: a shallow ∪ curve
+        # Spanning 0.9 of the radius, the lid meets the eye's edge at a clear angle, so the
+        # corners come out clean instead of as thin slivers.
+        lid.append((x + t * radius * 0.9, y - radius * height))
+    top = y - radius - 2
+    pygame.draw.polygon(surface, BACKGROUND, lid + [(lid[-1][0], top), (lid[0][0], top)])
+
+
+def _draw_crescent(pygame, surface, center, radii, thickness):
+    """A crescent lying on its back like a frown (︵): thickest in the middle, with rounded ends.
+
+    Drawn as overlapping circles along the arc, each a little smaller toward the ends, so the
+    edges stay smooth and both ends come out round.
+    """
+    steps = 64
+    for index in range(steps + 1):
+        angle = math.pi * (0.1 + 0.8 * index / steps)
+        point = (center[0] + radii[0] * math.cos(angle), center[1] - radii[1] * math.sin(angle))
+        size = thickness * (0.55 + 0.45 * math.sin(angle))
+        pygame.draw.circle(surface, FOREGROUND, point, size / 2)
 
 
 def _draw_character(pygame, surface, character, width, height, rise=0.0, tilt=0.0):
@@ -128,6 +165,19 @@ def render_frame(surface, frame):
         rise = (wave(frame.phase) - 0.5) * height * 0.1
         tilt = 6 * math.sin(2 * math.pi * frame.phase)
         _draw_character(pygame, surface, "?", width, height, rise, tilt)
+    elif symbol == "thinking_face":
+        # A half-squinting left eye and a round right eye, a small crescent mouth, and thought dots
+        # that fill in one by one in the top right corner.
+        radius = line * 2
+        if frame.eyes >= 1:
+            _draw_lidded_eye(pygame, surface, (int(width * 0.35), int(height * 0.35)), radius)
+            pygame.draw.circle(surface, FOREGROUND, (int(width * 0.65), int(height * 0.35)), radius)
+        else:
+            _draw_eyes(pygame, surface, width, height, radius, frame.eyes)
+        _draw_crescent(pygame, surface, (width * 0.5, height * 0.69), (width * 0.08, height * 0.08), line * 0.9)
+        for index, (dot_x, dot_y) in enumerate(THOUGHT_DOTS):
+            if index < round(frame.phase * 4):
+                pygame.draw.circle(surface, FOREGROUND, (width * dot_x, height * dot_y), line * THOUGHT_DOT_RADIUS)
     elif symbol == "exclamation_mark":
         _draw_character(pygame, surface, "!", width, height, rise=math.sin(math.pi * frame.phase) * height * 0.1)
     elif symbol == "smile":
@@ -273,7 +323,11 @@ class FramebufferDisplay(_SurfaceDisplay):
         super().__init__()
 
     def _convert(self):
-        return rgb565(self._pygame.image.tobytes(self._surface, "RGB"))
+        surface = self._surface
+        if config.PITFT_UPSIDE_DOWN:
+            # Turned once per frame at startup, so playback costs nothing extra.
+            surface = self._pygame.transform.flip(surface, True, True)
+        return rgb565(self._pygame.image.tobytes(surface, "RGB"))
 
     def _output(self, data):
         self._data = data

@@ -11,10 +11,12 @@ log = logging.getLogger(__name__)
 
 STATE_SYMBOLS = {
     "listening": "sound_waves",
-    "transcribing": "question_mark",
-    "thinking": "question_mark",
+    "transcribing": "thinking_face",
+    "thinking": "thinking_face",
 }
 MOOD_SYMBOLS = {
+    # Only brain uses "confused" (nothing heard, or "I don't know."); the LLM's moods are the others.
+    "confused": "question_mark",
     "happy": "smile",
     "excited": "stars",
     "curious": "exclamation_mark",

@@ -9,13 +9,13 @@ import pytest
 from walle import config, stt
 from walle.hw.audio import ArecordMicrophone, FileMicrophone
 from walle.hw.buttons import KeyboardButton
-from walle.procs.brain import NOT_HEARD_SAY, PressDetector, handle_voice, record_while_pressed, transcribe_speech
-from walle.stt import WhisperTranscriber, audio_rms, clean_transcript, is_speech
+from walle.procs.brain import CONFUSED_MOOD, NOT_HEARD_SAY, PressDetector, handle_voice, record_while_pressed, transcribe_speech
+from walle.stt import WhisperTranscriber, audio_rms, clean_transcript, is_speech, speech_rms
 
 
-def tone(seconds, amplitude=3000):
+def tone(seconds, amplitude=3000, frequency=440):
     samples = numpy.arange(int(seconds * config.SAMPLE_RATE))
-    return (amplitude * numpy.sin(2 * numpy.pi * 440 * samples / config.SAMPLE_RATE)).astype(numpy.int16).tobytes()
+    return (amplitude * numpy.sin(2 * numpy.pi * frequency * samples / config.SAMPLE_RATE)).astype(numpy.int16).tobytes()
 
 
 def silence(seconds):
@@ -52,6 +52,22 @@ def test_audio_rms():
 )
 def test_is_speech_skips_short_or_quiet_clips(audio, expected):
     assert is_speech(audio) is expected
+
+
+def test_low_rumble_is_not_speech():
+    # The robot's mic hears a loud rumble around 20-35 Hz even in a quiet room.
+    rumble = tone(1.0, amplitude=3000, frequency=25)
+    assert audio_rms(rumble) > config.SILENCE_RMS
+    assert speech_rms(rumble) < 0.05 * audio_rms(rumble)
+    assert not is_speech(rumble)
+
+
+def test_speech_rms_keeps_the_voice_band():
+    voice = numpy.frombuffer(tone(1.0), dtype=numpy.int16).astype(int)
+    rumble = numpy.frombuffer(tone(1.0, amplitude=3000, frequency=25), dtype=numpy.int16).astype(int)
+    mixed = numpy.clip(voice + rumble, -32768, 32767).astype(numpy.int16).tobytes()
+    assert speech_rms(mixed) == pytest.approx(audio_rms(tone(1.0)), rel=0.05)
+    assert speech_rms(b"") == 0.0
 
 
 class FakeRun:
@@ -235,7 +251,7 @@ def test_voice_turn_survives_a_broken_microphone():
     voice = (KeyboardButton(talk), BrokenMicrophone(), FakeTranscriber("Stop."))
     reply = handle_voice(voice, FakeBrain(), expressions.append, print, print, threading.Event(), lambda: False)
     assert reply is None
-    assert expressions[-2:] == [{"say": NOT_HEARD_SAY, "mood": "neutral"}, {"state": "idle"}]
+    assert expressions[-2:] == [{"say": NOT_HEARD_SAY, "mood": CONFUSED_MOOD}, {"state": "idle"}]
 
 
 class StuckArecord(FakeArecord):
@@ -341,4 +357,4 @@ def test_voice_turn_says_it_did_not_hear(audio, text):
     reply, expressions, actions = voice_turn(audio, text)
     assert reply is None
     assert actions == []
-    assert expressions[-2:] == [{"say": NOT_HEARD_SAY, "mood": "neutral"}, {"state": "idle"}]
+    assert expressions[-2:] == [{"say": NOT_HEARD_SAY, "mood": CONFUSED_MOOD}, {"state": "idle"}]

@@ -34,7 +34,7 @@ def synthesize(text, espeak):
     """Speak text with espeak-ng and return 16 kHz mono 16-bit audio."""
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "speech.wav"
-        subprocess.run([espeak, *config.ESPEAK_ARGS, "-w", str(path)], input=text.encode("utf-8"), check=True)
+        subprocess.run([espeak, *config.EVAL_ESPEAK_ARGS, "-w", str(path)], input=text.encode("utf-8"), check=True)
         with wave.open(str(path)) as source:
             rate = source.getframerate()
             samples = numpy.frombuffer(source.readframes(source.getnframes()), dtype=numpy.int16)

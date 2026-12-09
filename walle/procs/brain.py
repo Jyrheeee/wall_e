@@ -12,14 +12,22 @@ import time
 from walle import config
 from walle.hw.audio import open_microphone
 from walle.hw.buttons import open_push_to_talk
-from walle.llm.rules import parse_command, quick_reply
+from walle.llm.rules import UNKNOWN_SAY, parse_command, quick_reply
 from walle.llm.walle_brain import WalleBrain
 from walle.procs.common import get_message, report_ready, setup_child
-from walle.stt import WhisperTranscriber, audio_seconds, is_speech
+from walle.stt import WhisperTranscriber, audio_seconds, is_speech, speech_rms
 
 log = logging.getLogger(__name__)
 
 NOT_HEARD_SAY = "Sorry, I didn't hear you."
+# A face-only mood: the PiTFT shows a question mark when the robot didn't understand. The reply
+# keeps its own mood, so LLM scoring doesn't change.
+CONFUSED_MOOD = "confused"
+
+
+def face_mood(reply):
+    """The mood to show for a reply: confused for "I don't know.", else the reply's mood."""
+    return CONFUSED_MOOD if reply["say"] == UNKNOWN_SAY else reply["mood"]
 
 
 def handle_text(text, brain, send_expression, send_actions, send_gestures, thinking):
@@ -38,7 +46,7 @@ def handle_text(text, brain, send_expression, send_actions, send_gestures, think
         reply = brain.ask(text)
     finally:
         thinking.clear()
-    send_expression({"say": reply["say"], "mood": reply["mood"]})
+    send_expression({"say": reply["say"], "mood": face_mood(reply)})
     if reply["actions"]:
         (send_actions if is_command else send_gestures)(reply["actions"])
     send_expression({"state": "idle"})
@@ -64,6 +72,7 @@ def record_while_pressed(button, microphone, should_stop, max_seconds=config.MAX
 def transcribe_speech(audio, transcriber, send_expression, thinking):
     """Return the words in the audio, or None for silence or nothing understood."""
     send_expression({"state": "transcribing"})
+    log.info("voice level %.0f (speech from %d)", speech_rms(audio), config.SILENCE_RMS)
     if not is_speech(audio):
         return None
     # Whisper uses every core, so vision pauses tracking just like during the LLM.
@@ -87,7 +96,7 @@ def handle_voice(voice, brain, send_expression, send_actions, send_gestures, thi
     text = transcribe_speech(audio, transcriber, send_expression, thinking)
     log.info("voice: recorded %.1fs, transcribed in %.2fs: %r", audio_seconds(audio), time.perf_counter() - started, text)
     if text is None:
-        send_expression({"say": NOT_HEARD_SAY, "mood": "neutral"})
+        send_expression({"say": NOT_HEARD_SAY, "mood": CONFUSED_MOOD})
         send_expression({"state": "idle"})
         return None
     return handle_text(text, brain, send_expression, send_actions, send_gestures, thinking)

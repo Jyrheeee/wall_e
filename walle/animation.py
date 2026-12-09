@@ -48,6 +48,16 @@ def _talking(symbol):
     return tuple((Frame(symbol, mouth=mouth), seconds) for mouth, seconds in TALK)
 
 
+def _thinking(symbol, dot_seconds, rounds):
+    """Thought dots fill in one by one (none, one, two, three) like a typing indicator, and the eyes
+    blink after a few rounds. phase is the number of dots shown, divided by 4."""
+    frames = []
+    for _ in range(rounds):
+        frames.extend((Frame(symbol, phase=count / 4), dot_seconds) for count in range(4))
+    frames.extend((Frame(symbol, eyes=eyes, phase=0.75), seconds) for eyes, seconds in BLINK)
+    return tuple(frames)
+
+
 def _bounce(symbol, frames, seconds, rest):
     """Hop once over `seconds`, then rest."""
     hop = tuple((Frame(symbol, phase=index / frames), seconds / frames) for index in range(frames))
@@ -57,6 +67,7 @@ def _bounce(symbol, frames, seconds, rest):
 IDLE_ANIMATIONS = {
     "sound_waves": _loop("sound_waves", 8, 0.8),
     "question_mark": _loop("question_mark", 10, 1.5),
+    "thinking_face": _thinking("thinking_face", 0.35, 3),
     "exclamation_mark": _bounce("exclamation_mark", 6, 0.4, 0.9),
     "stars": _loop("stars", 10, 2.0),
     "smile": _blinking("smile", (2.6, 3.4, 0.25)),  # the last gap makes a double blink

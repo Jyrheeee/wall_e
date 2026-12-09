@@ -37,6 +37,9 @@ _default_display = (
 DISPLAY = os.environ.get("WALLE_DISPLAY", _default_display)
 # The console is mapped to the PiTFT (fbcon=map:10), so redraw now and then to cover its text.
 PITFT_REDRAW_SECONDS = 1.0
+# The PiTFT is mounted upside down in the body (checked 2026-12-09), so frames are turned 180
+# degrees when they're prepared for the framebuffer. The laptop window isn't turned.
+PITFT_UPSIDE_DOWN = True
 WINDOW_SCALE = 2
 
 # GPIO (BCM numbers). Buttons use pull-ups, so a pressed button reads 0.
@@ -71,7 +74,12 @@ I2C_BUS = 1
 # Speech: "espeak" or "log".
 SPEECH = os.environ.get("WALLE_SPEECH", "espeak")
 ESPEAK_COMMAND = os.environ.get("WALLE_ESPEAK", "espeak-ng")
-ESPEAK_ARGS = ["-v", "en-us", "-p", "70", "-s", "150"]  # a higher pitch fits WALL-E
+# The robot's voice. Speed 135 and pitch 55 were clearer on the robot's speaker than 150 and 70
+# (compared with the user 2026-12-09; MBROLA voices were tried and not chosen).
+ESPEAK_ARGS = ["-v", "en-us", "-p", "55", "-s", "135"]
+# The voice eval_voice and the spoken smoke test synthesize for whisper. It stays at the settings the
+# laptop voice accuracy (73-80%) was measured with, so the results stay comparable.
+EVAL_ESPEAK_ARGS = ["-v", "en-us", "-p", "70", "-s", "150"]
 # Loudness of the robot's speech (espeak -a, 0-200). 200 is the loudest: with the 3.5mm jack at PCM 90%,
 # the default (100) was too quiet to hear. Set the final loudness with the speaker's dial. Only the
 # speaker uses it: eval_voice keeps the default, because whisper misheard the louder test speech.
@@ -89,7 +97,11 @@ MIC_FILE = os.environ.get("WALLE_MIC_FILE")  # a 16 kHz mono WAV, for tests with
 SAMPLE_RATE = 16000  # whisper needs 16 kHz mono
 MAX_RECORD_SECONDS = 8
 MIN_SPEECH_SECONDS = 0.3
-SILENCE_RMS = 150  # calibrate: 16-bit RMS below this counts as silence (check with the Pi mic test)
+# A clip counts as speech when its loudness above SPEECH_HIGHPASS_HZ reaches SILENCE_RMS (16-bit RMS).
+# Measured with the robot's USB mic 2026-12-09: 95% of the room noise was rumble below 100 Hz, so
+# silence measured 1382 unfiltered but 297 above 100 Hz; speech measured 1021-1171 above 100 Hz.
+SPEECH_HIGHPASS_HZ = 100
+SILENCE_RMS = 550
 WHISPER_CLI = os.environ.get("WALLE_WHISPER_CLI")  # None searches the usual places (see walle/stt.py)
 WHISPER_MODEL = os.environ.get("WALLE_WHISPER_MODEL")
 WHISPER_THREADS = 4

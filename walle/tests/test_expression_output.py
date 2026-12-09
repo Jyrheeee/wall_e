@@ -132,6 +132,19 @@ def test_framebuffer_display_shows_the_talking_mouth(framebuffer):
     screen.show("stars", talking=True)  # no mouth: plays the normal stars animation
 
 
+def test_upside_down_pitft_gets_the_frame_turned_180_degrees(framebuffer, monkeypatch):
+    import numpy
+
+    path, _ = framebuffer
+    images = {}
+    for upside_down in (False, True):
+        monkeypatch.setattr(config, "PITFT_UPSIDE_DOWN", upside_down)
+        display.FramebufferDisplay().show("smile")
+        images[upside_down] = numpy.frombuffer(path.read_bytes(), dtype="<u2")
+    assert (images[True] == images[False][::-1]).all()
+    assert not (images[True] == images[False]).all()
+
+
 def test_display_rejects_unknown_symbol(framebuffer):
     with pytest.raises(ValueError):
         display.FramebufferDisplay().show("heart")
@@ -245,3 +258,16 @@ def test_find_espeak_explains_how_to_install(monkeypatch):
 def test_find_espeak_uses_path(monkeypatch):
     monkeypatch.setattr(audio.shutil, "which", lambda command: f"/usr/bin/{command}")
     assert find_espeak() == "/usr/bin/espeak-ng"
+
+
+def test_thinking_face_draws_more_dots_as_it_fills(surface):
+    from walle.animation import Frame
+    import pygame
+
+    def lit_pixels(dots):
+        render_frame(surface, Frame("thinking_face", phase=dots / 4))
+        pixels = pygame.surfarray.array3d(surface)
+        return int((pixels != BACKGROUND).any(axis=2).sum())
+
+    counts = [lit_pixels(dots) for dots in range(4)]
+    assert counts == sorted(counts) and len(set(counts)) == 4

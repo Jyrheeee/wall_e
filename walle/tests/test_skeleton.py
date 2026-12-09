@@ -281,10 +281,12 @@ def test_face_shows_state_then_mood():
     face = Face()
     assert face.symbol() == "plain_line"
     assert face.apply({"state": "listening"}) == "sound_waves"
-    assert face.apply({"state": "thinking"}) == "question_mark"
+    assert face.apply({"state": "thinking"}) == "thinking_face"
+    assert face.apply({"state": "transcribing"}) == "thinking_face"
     assert face.apply({"say": "Hi!", "mood": "happy"}) == "smile"
     assert face.apply({"state": "idle"}) == "smile"
     assert face.apply({"say": "Hmm", "mood": "angry"}) == "plain_line"
+    assert face.apply({"say": "I don't know.", "mood": "confused"}) == "question_mark"
 
 
 class FakeBrain:
@@ -307,6 +309,12 @@ def run_text(text, reply, thinking=None):
     return brain, expressions, actions, gestures
 
 
+def test_i_dont_know_shows_a_question_mark_but_keeps_the_reply_mood():
+    reply = {"say": "I don't know.", "actions": [{"type": "shake_head"}], "mood": "neutral", "calc": ""}
+    _, expressions, _, _ = run_text("what is the meaning of life", dict(reply))
+    assert expressions[-2] == {"say": "I don't know.", "mood": "confused"}
+
+
 def test_handle_text_runs_commands_without_thinking():
     reply = {"say": "", "actions": [{"type": "stop"}], "mood": "neutral", "calc": ""}
     brain, expressions, actions, gestures = run_text("stop", reply)
@@ -319,7 +327,7 @@ def test_handle_text_runs_commands_without_thinking():
 def test_handle_text_shows_thinking_while_the_llm_runs():
     thinking = threading.Event()
     reply = {"say": "Hi!", "actions": [], "mood": "happy", "calc": ""}
-    brain, expressions, actions, gestures = run_text("how are you?", reply, thinking)
+    brain, expressions, actions, gestures = run_text("do you like music?", reply, thinking)
     assert brain.thinking_during_ask is True
     assert not thinking.is_set()
     assert expressions == [{"state": "thinking"}, {"say": "Hi!", "mood": "happy"}, {"state": "idle"}]

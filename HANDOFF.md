@@ -50,10 +50,10 @@ Checked on the robot 2026-11-30, starting from the teammate's test code (`driver
 
 | Part | Status |
 |---|---|
-| PiTFT (display; buttons 17/22/23/27, top to bottom) | Display test passed. Buttons read correctly; none used by our code yet |
-| USB mic (TI PCM2902, shows as "C-Media USB PnP") | Connected, capture only |
-| Speaker | 3.5mm jack (`SPEAKER_DEVICE` default), works with `ESPEAK_AMPLITUDE = 200`, PCM 90%, dial up. The user should run `sudo alsactl store` to keep PCM 90% |
-| Camera Module 3 | Connected, mounted on its side: `CAMERA_ROTATE = 270` gives an upright frame. Full-view sensor mode, FOV about 41x31 |
+| PiTFT (display; buttons 17/22/23/27, top to bottom) | Mounted upside down (`PITFT_UPSIDE_DOWN`). Animations checked 2026-12-09: no stutter while the LLM runs, mouth matches speech. Button 17 = push-to-talk for now, 27 = e-stop; both work in `walle.main` |
+| USB mic (TI PCM2902, shows as "C-Media USB PnP") | Works; whisper got all three test sentences right. Strong rumble below 100 Hz, so the silence check uses the level above `SPEECH_HIGHPASS_HZ` (silence 297, speech 1021-1171, `SILENCE_RMS = 550`). Speaking a little farther away dropped to 667 and "two plus two" became "two of us too": the mic should face the speaker |
+| Speaker | 3.5mm jack (`SPEAKER_DEVICE` default), `ESPEAK_AMPLITUDE = 200`, PCM 90% (saved with `alsactl store`), dial up. Robot voice speed 135, pitch 55 (`ESPEAK_ARGS`); eval_voice keeps 150/70 (`EVAL_ESPEAK_ARGS`) |
+| Camera Module 3 | Connected, mounted on its side: `CAMERA_ROTATE = 270` gives an upright frame. Full-view sensor mode, FOV about 41x31. Face tracking not tried on the robot yet |
 | Head servos (GPIO 4 pan, 26 tilt, pigpio) | Work. Straight ahead is pan 55 (`HEAD_PAN_CENTER`); larger pan looks left (`PAN_SIGN = -1`), larger tilt looks down |
 | Arm servos (GPIO 12 left, 19 right, pigpio) | Work. They can't go below horizontal, so they rest horizontal. `map`: left 175 = horizontal, 30 = up; right -30 = horizontal, 100 = up. Arms glide on an S-curve at `ARM_SPEED = 150` to stop the wobble |
 | Motors (TB6612FNG, Lab 3 pins) | Work with our code (wheels off the ground): forward, back, left, right all correct. `DRIVE_SPEED = 1.0`. Turn timing not measured yet |
@@ -71,7 +71,18 @@ Steps 1-9 are written and tested on the laptop (428 pytest tests pass there). Th
 drivers (motors, PCA9685, buttons, HC-SR04) are tested only against fake GPIO and I2C.
 On the Pi so far: install (`deploy/setup_pi.sh`) finished, and the PiTFT test image looked right.
 On 2026-11-30 the drivers were matched to the robot's wiring (pigpio servos, camera rotation,
-speaker loudness) and checked on the hardware; 459 tests pass on the Pi.
+speaker loudness) and checked on the hardware. On 2026-12-09: PiTFT animations checked (and
+turned upright), a thinking face replaced the question mark while whisper and the LLM run (the
+question mark now means "didn't understand"), mic calibrated, robot voice changed, and small talk
+("how are you", "hello", "thank you", ...) answered by rules. 525 tests pass on the Pi.
+
+Measured on the Pi 2026-12-09 (VS Code and Claude running, CPU otherwise ~95% idle):
+- whisper tiny.en: 6.4-6.9 s per clip; 5.5-5.7 s of it is the encoder, which scales with threads
+  (2: 9.5 s, 3: 6.7 s, 4: 5.5 s), so it is compute-bound, not slowed by VS Code. `-ac 1024`
+  took 5.1 s and stayed correct; `-ac 768` took 3.7 s and `-ac 512` 2.6 s but heard "What is" as
+  "Where is", which the math rules don't parse. Decide with eval_voice before changing it.
+- Chat replies 5.2-9.1 s, voice turns 7.5 s (math by rules) to 14.5 s (chat) from button release.
+  Expect only modest gains with VS Code closed (mostly LLM, through less swapping).
 
 Key results to keep in mind (laptop, typed input unless noted):
 - Command understanding: 97% on the main 30 commands, 85% on 40 new phrasings before tuning.
@@ -83,39 +94,32 @@ Key results to keep in mind (laptop, typed input unless noted):
 - Laptop whisper ~0.8 s, webcam tracking ~28 fps. None of this is measured on the Pi yet.
 
 ## Next tasks, in order
-1. **Measure on the Pi.** `git pull`, `bash deploy/setup_pi.sh` again (it skips builds and
-   models, and installs the updated units), then `python3 -m pytest walle/tests -q`. Then measure:
-   - PiTFT: show each of the 7 symbols (`walle.hw.display.FramebufferDisplay`, `SYMBOLS`) and
-     ask the user how they look.
-   - Mic and whisper: RMS of 3 s of silence and of speech ("turn left and dance", "what is
-     twelve times seven", "how are you"), transcripts, whisper time. Check `SILENCE_RMS` (150).
+1. **Measure on the Pi** (PiTFT and mic are done, see What's done). Over SSH with VS Code closed:
+   - whisper: compare `-ac 768` and `-ac 1024` against the default with `eval_voice`.
    - LLM: `llama-bench -t 4 -p 128 -n 32`, `free -h` with llama-server running, and
      `python3 -m walle.tests.eval_llm` (main and `--commands walle/tests/commands_varied.json`).
    - Whole robot: `WALLE_MOCK=all WALLE_CAMERA=none WALLE_SPEECH=log python3 -m walle.main`,
      a few commands, reply times.
    Record the numbers in `wall_e_project_context.md` and adjust `config.py` (for example
    `SILENCE_RMS`, LLM threads or context) if they call for it.
-2. **Check the animated face on the PiTFT.** Built on the laptop: faces blink, the sound
-   bars move, the question mark bobs, stars twinkle, the exclamation mark hops, and faces move
-   their mouth while espeak speaks (`walle/animation.py`, drawing in `walle/hw/display.py`).
-   All 52 frames are drawn once at startup and kept as RGB565 bytes, so playback only writes a
-   ready frame when it's due. On the Pi: `python3 -m walle.preview_faces` (VS Code terminal is
-   fine; it uses the framebuffer when there's no desktop), ask the user how each one looks and
-   whether it stutters. Note the "frames ready in" time from `walle.main`'s log. Then try it
-   while the LLM answers (a chat question) to see if it stutters.
-3. **Finish the hardware bring-up.** Pins, directions, servo maps, and speaker are calibrated
-   (see Hardware status). Still to do on the robot: `TURN_SECONDS_PER_DEGREE` on the floor,
-   tracking gains with the camera on the head, a full run with `WALLE_MOCK=ultrasonic`, and
-   checking that `systemctl stop walle` stops the motors (`KillMode=mixed`).
-4. **Controller mode.** Drive with the Pro Controller (see the agreed controls above); design it
-   with the user first.
+2. **Controller mode** (in progress, next). Drive with the Pro Controller (see the agreed controls
+   above).
+3. **Finish the hardware bring-up.** Pins, directions, servo maps, speaker, mic, and buttons are
+   calibrated (see Hardware status). Still to do on the robot: face tracking with the camera on
+   the head (gains, `PAN_SIGN`/`TILT_SIGN` check, scanning), a spoken movement command,
+   `TURN_SECONDS_PER_DEGREE` on the floor, a full run with `WALLE_MOCK=ultrasonic`, and checking
+   that `systemctl stop walle` stops the motors (`KillMode=mixed`).
+4. **Small things:** the spoken smoke test leaves `walle.main` running when it fails (make
+   `Robot` always clean up); decide whether the question mark should fall back to the plain face
+   after a few seconds.
 5. **Run at boot** once it works: `sudo systemctl enable --now walle-llm walle`, with
    `WALLE_MOCK` in `walle.service` set to match what's wired, and a pigpiod service.
 
 ## Known issues (backlog)
 - Chat says "I don't know." too often (for example "Tell me something interesting.") and
-  sometimes repeats a prompt example ("I'm WALL-E, a little robot."). Needs a small chat
-  quality check before changing `walle/llm/chat_prompt.json`.
+  sometimes repeats a prompt example (it answered "How are you?" with "I'm WALL-E, a little
+  robot." before small talk moved to rules). Needs a small chat quality check before changing
+  `walle/llm/chat_prompt.json`.
 - "Hooray, we won!" isn't a command: the clause after the comma isn't understood. "Hooray!" works.
 - The chat model may claim to act ("I'm walking forward.") without moving. List the supported
   phrases (section 7 of the context doc) in the demo script.

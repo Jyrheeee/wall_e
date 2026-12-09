@@ -141,9 +141,10 @@ Qwen2.5-0.5B scored 64-67% when it chose actions, chat, and math together (1.5B:
 
 ### Text handling order
 1. **Commands** (`walle/llm/rules.py`, no LLM): every clause must be understood, or the whole text moves on. Negations, questions, and unclear amounts ("go forward 3 meters", "turn left 3 times") are not commands, so they can't move the robot.
-2. **Plain arithmetic** (no LLM): "what is twelve times seven" → `84`, with `nod`.
-3. **Word problems** (LLM): the model writes only an expression (`math.gbnf`), and Python computes it with a safe AST evaluator (no `eval`).
-4. **Everything else** (LLM): the model writes only speech and mood (`chat.gbnf`). It has no way to choose actions. "I don't know." adds `shake_head`.
+2. **Small talk** (no LLM, `SMALL_TALK` in `rules.py`): a whole message that is a common phrase ("how are you", "who are you", "what's your name", "hello", "thank you", "goodbye", "good job", "how old are you") gets a fixed reply at once. Added 2026-12-09 because the 0.5B model answered "How are you?" by copying the "Who are you?" example. Longer messages still go to the LLM.
+3. **Plain arithmetic** (no LLM): "what is twelve times seven" → `84`, with `nod`.
+4. **Word problems** (LLM): the model writes only an expression (`math.gbnf`), and Python computes it with a safe AST evaluator (no `eval`).
+5. **Everything else** (LLM): the model writes only speech and mood (`chat.gbnf`). It has no way to choose actions. "I don't know." adds `shake_head`, and the PiTFT shows a question mark.
 
 ### Supported commands
 - **Drive**: go, move, drive, walk, run, roll, head, step + forward, ahead, back, backward. Also "back up", "reverse", "come here", "come closer", "get closer", "keep going".

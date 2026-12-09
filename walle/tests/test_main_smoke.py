@@ -184,7 +184,7 @@ def test_spoken_command_flows_from_push_to_talk_to_motion(tmp_path):
     robot.send("")  # press push-to-talk
     robot.expect("display sound_waves", 5)
     robot.send("")  # release it
-    robot.expect("display question_mark", 5)
+    robot.expect("display thinking_face", 5)
     robot.expect("voice: recorded", 30)
     robot.expect("running ['nod']", 5)
     robot.expect("servo head_tilt=75", 5)

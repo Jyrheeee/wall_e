@@ -362,7 +362,7 @@ def test_quick_reply_shrugs_at_division_by_zero():
     assert quick_reply("what is 5 divided by 0") == fallback_reply()
 
 
-@pytest.mark.parametrize("text", ["how are you?", "move on", "I have 3 apples and buy 2 more. How many?", ""])
+@pytest.mark.parametrize("text", ["do you like music?", "move on", "I have 3 apples and buy 2 more. How many?", ""])
 def test_quick_reply_leaves_everything_else_for_the_llm(text):
     assert quick_reply(text) is None
 
@@ -375,3 +375,66 @@ def test_fallback_reply_is_not_shared_between_calls():
     reply = fallback_reply()
     reply["actions"].append({"type": "dance"})
     assert fallback_reply()["actions"] == [{"type": "shake_head"}]
+
+
+from walle.llm.rules import SMALL_TALK, small_talk_reply
+
+
+@pytest.mark.parametrize(
+    "text, say",
+    [
+        ("How are you?", "I'm great, thanks for asking!"),
+        ("How are you today, Wally?", "I'm great, thanks for asking!"),
+        ("Hi, how are you?", "I'm great, thanks for asking!"),
+        ("Hey WALL-E, how's it going?", "I'm great, thanks for asking!"),
+        ("Who are you?", "I'm WALL-E, a little robot."),
+        ("What's your name?", "My name is WALL-E!"),
+        ("Hello there!", "Hello, friend!"),
+        ("Hey Wall-E!", "Hello, friend!"),
+        ("Good morning.", "Hello, friend!"),
+        ("Thank you!", "You're welcome!"),
+        ("Goodbye!", "Bye! See you soon!"),
+        ("Good job, WALL-E!", "Thank you!"),
+        ("How old are you?", "I'm a brand new robot!"),
+    ],
+)
+def test_small_talk_gets_a_fixed_reply(text, say):
+    reply = small_talk_reply(text)
+    assert reply["say"] == say
+    assert quick_reply(text) == reply
+
+
+def test_small_talk_reply_shape():
+    assert small_talk_reply("How are you?") == {
+        "say": "I'm great, thanks for asking!", "actions": [{"type": "nod"}], "mood": "happy", "calc": "",
+    }
+    assert small_talk_reply("Who are you?")["actions"] == []
+    assert small_talk_reply("Good job!")["mood"] == "excited"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "How are you going to fix it?",
+        "Who are you talking to?",
+        "Thank you for nothing, what is love?",
+        "Do you like music?",
+        "hi there buddy",
+        "",
+    ],
+)
+def test_longer_messages_still_go_to_the_llm(text):
+    assert small_talk_reply(text) is None
+
+
+def test_say_hi_is_still_the_wave_command():
+    assert quick_reply("say hi")["actions"] == [{"type": "wave"}]
+    assert quick_reply("hi")["actions"] == [{"type": "nod"}]
+
+
+def test_small_talk_moods_and_gestures_are_known():
+    from walle.llm.walle_brain import MOODS
+
+    for _, say, mood, gesture in SMALL_TALK:
+        assert mood in MOODS and len(say.split()) <= 10
+        assert gesture in (None, "nod", "shake_head", "look_around")

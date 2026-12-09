@@ -47,13 +47,28 @@ def audio_rms(audio):
     return float(numpy.sqrt(numpy.mean(samples**2))) if len(samples) else 0.0
 
 
+def speech_rms(audio):
+    """Loudness of the speech band: RMS after removing everything below SPEECH_HIGHPASS_HZ.
+
+    The robot's mic picks up a strong low rumble that made silence almost as loud as speech;
+    speech itself is nearly all above 100 Hz. Only the silence check uses this; whisper gets the
+    audio unchanged.
+    """
+    samples = _samples(audio).astype(numpy.float64)
+    if not len(samples):
+        return 0.0
+    spectrum = numpy.fft.rfft(samples - samples.mean())
+    spectrum[numpy.fft.rfftfreq(len(samples), 1 / config.SAMPLE_RATE) < config.SPEECH_HIGHPASS_HZ] = 0
+    return float(numpy.sqrt(numpy.mean(numpy.fft.irfft(spectrum, len(samples)) ** 2)))
+
+
 def audio_seconds(audio):
     return len(audio) / (2 * config.SAMPLE_RATE)
 
 
 def is_speech(audio):
     """Skip clips that are too short or too quiet. Whisper invents words like "Thank you." for silence."""
-    return audio_seconds(audio) >= config.MIN_SPEECH_SECONDS and audio_rms(audio) >= config.SILENCE_RMS
+    return audio_seconds(audio) >= config.MIN_SPEECH_SECONDS and speech_rms(audio) >= config.SILENCE_RMS
 
 
 def write_wav(path, audio):
