@@ -14,7 +14,7 @@ from walle.hw.audio import open_microphone
 from walle.hw.buttons import open_push_to_talk
 from walle.llm.rules import UNKNOWN_SAY, parse_command, quick_reply
 from walle.llm.walle_brain import WalleBrain
-from walle.procs.common import get_message, report_ready, setup_child
+from walle.procs.common import get_message, report_ready, send_command, setup_child
 from walle.stt import WhisperTranscriber, audio_seconds, is_speech, speech_rms
 
 log = logging.getLogger(__name__)
@@ -150,11 +150,7 @@ def run(channels):
     threading.Thread(target=_warm_up, args=(brain,), daemon=True).start()
 
     def send_actions(actions):
-        # Numbering each command lets motion and vision drop anything older, with no race.
-        with channels.command_id.get_lock():
-            channels.command_id.value += 1
-            command = channels.command_id.value
-        channels.action_q.put((command, actions))
+        send_command(channels, actions)
 
     def send_gestures(actions):
         for action in actions:

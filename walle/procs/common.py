@@ -45,6 +45,18 @@ def report_ready(channels, name):
     channels.ready_q.put(name)
 
 
+def send_command(channels, actions):
+    """Number a command and send it to motion. Motion and vision drop anything older, with no race.
+
+    Brain sends spoken and typed commands this way, and the controller its gesture and stop buttons.
+    """
+    with channels.command_id.get_lock():
+        channels.command_id.value += 1
+        command = channels.command_id.value
+    channels.action_q.put((command, actions))
+    return command
+
+
 def get_message(message_queue, timeout=config.TICK_SECONDS):
     """Return the next message, or None if nothing arrives before the timeout."""
     try:

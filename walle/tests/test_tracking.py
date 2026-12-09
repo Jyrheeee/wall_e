@@ -143,3 +143,32 @@ def test_face_detector_loads_and_finds_nothing_in_a_blank_frame():
 def test_face_detector_reports_a_missing_model(tmp_path):
     with pytest.raises(FileNotFoundError):
         FaceDetector(str(tmp_path / "missing.xml"))
+
+
+
+def test_yunet_detector_loads_and_finds_nothing_in_a_blank_frame():
+    from walle.tracking import YunetDetector, find_yunet_model
+
+    try:
+        find_yunet_model()
+    except FileNotFoundError as error:
+        pytest.skip(str(error))
+    detector = YunetDetector()
+    assert detector.detect(numpy.zeros((240, 320), dtype=numpy.uint8)) == []
+    assert detector.detect(numpy.zeros((120, 160, 3), dtype=numpy.uint8)) == []  # other sizes and BGR work too
+
+
+def test_missing_yunet_model_falls_back_to_haar(monkeypatch, tmp_path):
+    from walle.tracking import open_face_detector
+
+    monkeypatch.setattr(config, "FACE_DETECTOR", "yunet")
+    monkeypatch.setattr(config, "YUNET_MODEL", str(tmp_path / "missing.onnx"))
+    assert isinstance(open_face_detector(), FaceDetector)
+
+
+def test_unknown_face_detector_is_refused(monkeypatch):
+    from walle.tracking import open_face_detector
+
+    monkeypatch.setattr(config, "FACE_DETECTOR", "magic")
+    with pytest.raises(ValueError):
+        open_face_detector()

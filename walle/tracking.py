@@ -1,12 +1,19 @@
 """Face tracking: find a face, then move the head so the face stays at the image center.
 
 The camera is on the head, so this is closed-loop: each frame nudges the servos toward the
-face, and the next frame shows how far is left. Everything except FaceDetector is pure logic.
+face, and the next frame shows how far is left. Everything except the detectors is pure logic.
 """
 
+import logging
 from pathlib import Path
 
 from walle import config
+
+log = logging.getLogger(__name__)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+YUNET_NAME = "face_detection_yunet_2023mar.onnx"
+YUNET_PLACES = [REPO_ROOT / "models" / YUNET_NAME, Path.home() / "models" / YUNET_NAME]
 
 CASCADE_NAME = "haarcascade_frontalface_default.xml"
 CASCADE_FOLDERS = [
@@ -127,8 +134,61 @@ def find_face_cascade():
     raise FileNotFoundError(f"{CASCADE_NAME} not found in {', '.join(map(str, folders))}. On the Pi: sudo apt install opencv-data")
 
 
+def find_yunet_model():
+    """Return the YuNet model path (config.YUNET_MODEL, or models/ in the repo or the home folder)."""
+    if config.YUNET_MODEL:
+        if not Path(config.YUNET_MODEL).exists():
+            raise FileNotFoundError(f"YuNet model {config.YUNET_MODEL} not found")
+        return config.YUNET_MODEL
+    for place in YUNET_PLACES:
+        if place.exists():
+            return str(place)
+    raise FileNotFoundError(f"{YUNET_NAME} not found in {', '.join(str(place.parent) for place in YUNET_PLACES)}")
+
+
+class YunetDetector:
+    """OpenCV's YuNet neural-network face detector. It still finds faces that are turned, tilted,
+    or seen from below, where Haar misses most of them."""
+
+    def __init__(self, model_path=None):
+        import cv2
+
+        path = model_path or find_yunet_model()
+        if not Path(path).exists():
+            raise FileNotFoundError(f"couldn't find the YuNet model {path}")
+        self._size = tuple(config.CAMERA_SIZE)
+        self._detector = cv2.FaceDetectorYN.create(path, "", self._size, config.YUNET_SCORE, 0.3, 5)
+
+    def detect(self, frame):
+        """Return faces as (x, y, width, height) tuples. Takes grayscale or BGR frames."""
+        import cv2
+
+        height, width = frame.shape[:2]
+        if (width, height) != self._size:
+            self._size = (width, height)
+            self._detector.setInputSize(self._size)
+        image = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR) if frame.ndim == 2 else frame
+        _, faces = self._detector.detect(image)
+        return [] if faces is None else [tuple(int(value) for value in face[:4]) for face in faces]
+
+
+def open_face_detector():
+    """The detector config.FACE_DETECTOR names. YuNet falls back to Haar if its model is missing."""
+    if config.FACE_DETECTOR not in ("yunet", "haar"):
+        raise ValueError(f'FACE_DETECTOR must be "yunet" or "haar", not {config.FACE_DETECTOR!r}')
+    if config.FACE_DETECTOR == "yunet":
+        try:
+            detector = YunetDetector()
+            log.info("face detector: YuNet")
+            return detector
+        except (FileNotFoundError, AttributeError) as error:  # AttributeError: OpenCV before 4.5.4
+            log.warning("YuNet unavailable (%s); using Haar, which misses many faces", error)
+    log.info("face detector: Haar")
+    return FaceDetector()
+
+
 class FaceDetector:
-    """OpenCV Haar face detection on grayscale frames."""
+    """OpenCV Haar face detection on grayscale frames (the fallback when YuNet is unavailable)."""
 
     def __init__(self, cascade_path=None):
         import cv2

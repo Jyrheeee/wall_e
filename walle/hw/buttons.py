@@ -1,14 +1,15 @@
-"""Buttons: push-to-talk (brain process) and the emergency stop (main process).
+"""Buttons: push-to-talk (brain process), and the mode and emergency stop buttons (main process).
 
-Buttons use the Pi's pull-ups, so a pressed button reads LOW.
+Push-to-talk is a shared event, set by Enter on an empty line (main) or by the controller's A
+button (controller process). The PiTFT buttons use the Pi's pull-ups, so pressed reads LOW.
 """
 
 from walle import config
 from walle.hw.gpio import load_gpio
 
 
-class KeyboardButton:
-    """Push-to-talk from the keyboard: main toggles the event with Enter on an empty line."""
+class TalkButton:
+    """Push-to-talk held while the shared talk event is set (keyboard Enter or the controller's A)."""
 
     def __init__(self, event):
         self._event = event
@@ -44,9 +45,16 @@ class GpioButton:
 
 
 def open_push_to_talk(channels):
+    return TalkButton(channels.talk)
+
+
+def open_mode_button(on_press):
+    """Call on_press() when the mode button is pressed. Returns the button, or None when mocked."""
     if config.is_mock("buttons"):
-        return KeyboardButton(channels.talk)
-    return GpioButton(config.PUSH_TO_TALK_PIN)
+        return None
+    button = GpioButton(config.MODE_BUTTON_PIN)
+    button.on_press(on_press)
+    return button
 
 
 def open_estop_button(estop):

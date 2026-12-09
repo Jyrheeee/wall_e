@@ -55,8 +55,8 @@ MOTOR_STANDBY_PIN = None  # TB6612FNG STBY, if it isn't tied to 3.3V
 MOTOR_INVERT = {"left": False, "right": True}
 MOTOR_PWM_HZ = 50  # the Lab 3 code's PWM frequency
 PITFT_BUTTON_PINS = (17, 22, 23, 27)
-PUSH_TO_TALK_PIN = 17  # proposed: a PiTFT button
-ESTOP_PIN = 27  # proposed: a PiTFT button (26 is the head tilt servo)
+MODE_BUTTON_PIN = 17  # top PiTFT button: switches between voice mode and controller mode
+ESTOP_PIN = 27  # bottom PiTFT button (26 is the head tilt servo)
 BUTTON_BOUNCE_MS = 200
 
 # Servo driver: "pigpio" (servos wired straight to GPIO pins, as on the robot) or "pca9685" (I2C board).
@@ -67,6 +67,33 @@ SERVO_HZ = 50
 # The SG92R turns only about 90-100 degrees over this range, so an "angle" isn't a real degree.
 SERVO_PULSE_US = (1000, 2000)
 SERVO_OFF_DELAY = 0.5  # pigpio: at exit, stop the pulses this long after the rest pose so the servos go limp
+# Controller mode: the Switch Pro Controller over Bluetooth, read with evdev ("evdev" on Linux, or
+# "none"). Its A button is push-to-talk in both modes; the sticks and other buttons work only in
+# controller mode. The mapping follows the teammate's driver_control/controller_all.py.
+CONTROLLER = os.environ.get("WALLE_CONTROLLER", "evdev" if sys.platform.startswith("linux") else "none")
+CONTROLLER_NAME = "Pro Controller"  # input device name; its motion sensor shows up as "Pro Controller (IMU)"
+CONTROLLER_DEADZONE = 0.25  # share of a stick's travel ignored around the center (the teammate's value)
+CONTROLLER_HEAD_SPEED = 60  # degrees per second with the right stick pushed all the way
+CONTROLLER_ARM_SPEED = 60  # degrees per second while L/R (up) or ZL/ZR (down) is held
+CONTROLLER_TIMEOUT = 0.3  # motion stops the wheels if the controller process is silent this long
+CONTROLLER_RECONNECT_SECONDS = 1.0
+# evdev names (hid-nintendo driver) for each control. calibrate with a button test on the robot.
+CONTROLLER_BUTTONS = {
+    "talk": "BTN_EAST",  # A
+    "nod": "BTN_SOUTH",  # B
+    "wave": "BTN_NORTH",  # X
+    "dance": "BTN_WEST",  # Y
+    "left_arm_up": "BTN_TL",  # L
+    "right_arm_up": "BTN_TR",  # R
+    "left_arm_down": "BTN_TL2",  # ZL
+    "right_arm_down": "BTN_TR2",  # ZR
+    "stop": "BTN_SELECT",  # minus
+    "rest": "BTN_START",  # plus
+}
+CONTROLLER_AXES = {"drive_x": "ABS_X", "drive_y": "ABS_Y", "head_x": "ABS_RX", "head_y": "ABS_RY"}
+CONTROLLER_INVERT_Y = False  # calibrate: True if pushing a stick up reads positive (up must read negative)
+MODE_SAY = {"voice": "Voice mode", "controller": "Controller mode"}
+
 # PCA9685 servo board on I2C bus 1 (not on the robot: the servos use GPIO pins).
 PCA9685_ADDRESS = 0x40
 I2C_BUS = 1
@@ -219,10 +246,22 @@ CAMERA_SENSOR_SIZE = (2304, 1296)
 # Degrees (horizontal, vertical) of the final image. The lens sees 66x41; a 4:3 image is cropped from
 # the 16:9 sensor, and a 90-degree turn swaps the axes (measured ScalerCrop: 1944x2592 of 4608x2592).
 CAMERA_FOV = (41, 31) if CAMERA_ROTATE in (90, 270) else (53, 41)
+# Face detector: "yunet" (OpenCV's small neural network, a 232KB model) or "haar". On the robot
+# (2026-12-09, 150 frames of a person looking around): YuNet found the face in all of them with no
+# false ones, while Haar found it in 8%; both took 20-32 ms a frame. Without the YuNet model
+# (deploy/setup_pi.sh downloads it to ~/models), tracking falls back to Haar.
+FACE_DETECTOR = os.environ.get("WALLE_FACE_DETECTOR", "yunet")
+YUNET_MODEL = os.environ.get("WALLE_YUNET_MODEL")  # None searches the usual places (see walle/tracking.py)
+YUNET_SCORE = 0.6  # lowest confidence that counts as a face
 FACE_CASCADE = os.environ.get("WALLE_FACE_CASCADE")  # None searches the usual places (see walle/tracking.py)
 TRACK_GAIN = 0.5  # calibrate: share of the angle error corrected each frame
 TRACK_DEADBAND = 0.08  # ignore errors smaller than this share of half the frame
 TRACK_MAX_STEP = 8  # degrees per frame
+# Tracking frames per second, and OpenCV threads in the vision process. Measured 2026-12-09: YuNet
+# with OpenCV's default 4 threads used 2.5 cores at 25 fps and heated the Pi to 80 C in a minute;
+# one thread does the same frame for 39 ms of CPU instead of 101 ms, so 15 fps costs ~0.6 core.
+TRACK_FPS = 15
+TRACK_CV_THREADS = 1
 # Measured 2026-11-30: pan 120 looked to the robot's left (left of the image), tilt 60 looked up.
 PAN_SIGN = -1  # 1 if a larger pan angle turns toward the right of the image, else -1
 TILT_SIGN = 1  # 1 if a larger tilt angle looks toward the bottom of the image, else -1

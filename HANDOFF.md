@@ -52,19 +52,25 @@ Checked on the robot 2026-11-30, starting from the teammate's test code (`driver
 |---|---|
 | PiTFT (display; buttons 17/22/23/27, top to bottom) | Mounted upside down (`PITFT_UPSIDE_DOWN`). Animations checked 2026-12-09: no stutter while the LLM runs, mouth matches speech. Button 17 = push-to-talk for now, 27 = e-stop; both work in `walle.main` |
 | USB mic (TI PCM2902, shows as "C-Media USB PnP") | Works; whisper got all three test sentences right. Strong rumble below 100 Hz, so the silence check uses the level above `SPEECH_HIGHPASS_HZ` (silence 297, speech 1021-1171, `SILENCE_RMS = 550`). Speaking a little farther away dropped to 667 and "two plus two" became "two of us too": the mic should face the speaker |
-| Speaker | 3.5mm jack (`SPEAKER_DEVICE` default), `ESPEAK_AMPLITUDE = 200`, PCM 90% (saved with `alsactl store`), dial up. Robot voice speed 135, pitch 55 (`ESPEAK_ARGS`); eval_voice keeps 150/70 (`EVAL_ESPEAK_ARGS`) |
-| Camera Module 3 | Connected, mounted on its side: `CAMERA_ROTATE = 270` gives an upright frame. Full-view sensor mode, FOV about 41x31. Face tracking not tried on the robot yet |
+| Speaker | 3.5mm jack (`SPEAKER_DEVICE` default), `ESPEAK_AMPLITUDE = 200`, PCM 90%, dial up. `alsactl store` didn't survive a reboot (PCM came back at 78%, probably PipeWire): set it again with `amixer -c Headphones sset PCM 90%`, or have the code set it at startup (not built yet). Robot voice speed 135, pitch 55 (`ESPEAK_ARGS`); eval_voice keeps 150/70 (`EVAL_ESPEAK_ARGS`) |
+| Camera Module 3 | Connected, mounted on its side: `CAMERA_ROTATE = 270` gives an upright frame. Full-view sensor mode, FOV about 41x31. Face tracking works on the robot (2026-12-09): the head follows well with YuNet (`FACE_DETECTOR`), face found in 89-100% of frames while someone stands in front; Haar found 8%. `TRACK_FPS = 15` with one OpenCV thread (vision ~88% of a core; 4 threads at 25 fps took 2.5 cores and hit 80 C) |
 | Head servos (GPIO 4 pan, 26 tilt, pigpio) | Work. Straight ahead is pan 55 (`HEAD_PAN_CENTER`); larger pan looks left (`PAN_SIGN = -1`), larger tilt looks down |
 | Arm servos (GPIO 12 left, 19 right, pigpio) | Work. They can't go below horizontal, so they rest horizontal. `map`: left 175 = horizontal, 30 = up; right -30 = horizontal, 100 = up. Arms glide on an S-curve at `ARM_SPEED = 150` to stop the wobble |
 | Motors (TB6612FNG, Lab 3 pins) | Work with our code (wheels off the ground): forward, back, left, right all correct. `DRIVE_SPEED = 1.0`. Turn timing not measured yet |
 | HC-SR04 | Not used (no free pins); motion always uses the mock sensor |
-| Switch Pro Controller | Paired over Bluetooth (`/dev/input/js0`). No code for it yet |
+| Switch Pro Controller | Paired over Bluetooth (press HOME to reconnect after a reboot). Controller mode built 2026-12-09 (`walle/procs/controller.py`). Mapping checked: A/B/X/Y, L/R (BTN_TL/TR, arms up), ZL/ZR (BTN_TL2/TR2, arms down), minus, plus, sticks (up reads negative). Sticks, gestures, mode switching, and A push-to-talk all reached motion and vision. The Bluetooth link dropped twice after 10-14 minutes (kernel logs dropped reports all the time); the controller process reconnects when HOME is pressed. Whether the wheels actually turned was not confirmed (motor battery?) |
 
 - pigpiod isn't a service yet: after every reboot the user runs `sudo pigpiod` (needed for servos).
+- Heat: the Pi reached 80 C during tracking with 4 OpenCV threads and has hit its soft temperature
+  limit (`vcgencmd get_throttled` 0x80000). A fan and heatsink are strongly recommended before the demo.
 - Every GPIO pin is in use (list at the top of the GPIO section in `walle/config.py`).
-- Agreed controls (not built yet): controller A button = push-to-talk; PiTFT button 17 (top) switches
-  between controller driving and voice; button 27 (bottom) = e-stop (`ESTOP_PIN`). The teammate's
-  controller mapping (left stick up = forward, right = turn right) is the reference.
+- Controls (agreed with the user, built 2026-12-09): controller A = push-to-talk in both modes, and
+  spoken commands keep working in controller mode. PiTFT button 17 (top) or `!mode` switches modes
+  (the robot says "Controller mode" / "Voice mode"); button 27 (bottom) = e-stop. Controller mode:
+  left stick drives like the teammate's code (4 directions, full power, centered stick needed to
+  start), right stick moves the head (face tracking pauses), L/R raise and ZL/ZR lower the arms,
+  B nod, X wave, Y dance, minus stop, plus servos to rest. Wheels stop if the controller process is
+  silent for 0.3 s.
 
 ## What's done
 Steps 1-9 are written and tested on the laptop (428 pytest tests pass there). The real
@@ -102,16 +108,17 @@ Key results to keep in mind (laptop, typed input unless noted):
      a few commands, reply times.
    Record the numbers in `wall_e_project_context.md` and adjust `config.py` (for example
    `SILENCE_RMS`, LLM threads or context) if they call for it.
-2. **Controller mode** (in progress, next). Drive with the Pro Controller (see the agreed controls
-   above).
-3. **Finish the hardware bring-up.** Pins, directions, servo maps, speaker, mic, and buttons are
-   calibrated (see Hardware status). Still to do on the robot: face tracking with the camera on
-   the head (gains, `PAN_SIGN`/`TILT_SIGN` check, scanning), a spoken movement command,
-   `TURN_SECONDS_PER_DEGREE` on the floor, a full run with `WALLE_MOCK=ultrasonic`, and checking
-   that `systemctl stop walle` stops the motors (`KillMode=mixed`).
-4. **Small things:** the spoken smoke test leaves `walle.main` running when it fails (make
-   `Robot` always clean up); decide whether the question mark should fall back to the plain face
-   after a few seconds.
+2. **Controller mode follow-up.** Confirm the wheels turn when driven with the stick (check the
+   motor battery), and decide what to do about Bluetooth drops before the demo (say "Controller
+   disconnected" aloud, keep the controller charged and close to the Pi).
+3. **Finish the hardware bring-up.** Pins, directions, servo maps, speaker, mic, buttons, and face
+   tracking are done (see Hardware status). Still to do on the robot: scanning when the face is
+   lost (not looked at closely yet), a spoken movement command, `TURN_SECONDS_PER_DEGREE` on the
+   floor, a full run with everything at once (tracking, LLM, controller: watch the temperature),
+   and checking that `systemctl stop walle` stops the motors (`KillMode=mixed`).
+4. **Small things:** set the speaker volume (PCM 90%) at startup; the spoken smoke test leaves
+   `walle.main` running when it fails (make `Robot` always clean up); decide whether the question
+   mark should fall back to the plain face after a few seconds.
 5. **Run at boot** once it works: `sudo systemctl enable --now walle-llm walle`, with
    `WALLE_MOCK` in `walle.service` set to match what's wired, and a pigpiod service.
 

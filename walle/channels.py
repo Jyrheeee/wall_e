@@ -7,7 +7,7 @@ from typing import Any
 @dataclass
 class Channels:
     text_q: Any  # main → brain: typed text
-    talk: Any  # main → brain: keyboard push-to-talk, set while "held" (Enter on an empty line toggles it)
+    talk: Any  # main, controller → brain: push-to-talk, set while held (Enter on an empty line, or the A button)
     action_q: Any  # brain → motion: (command_id, actions to run in order)
     expr_q: Any  # brain → expression: {"state": ...} or {"say": ..., "mood": ...}
     head_q: Any  # motion → vision: (command_id, gesture), in action order; brain → vision: (None, gesture) for chat
@@ -16,6 +16,10 @@ class Channels:
     estop: Any  # emergency stop and shutdown, for every process
     ready_q: Any  # each process → main: its name, once its hardware is ready
     fake_distance: Any  # main → motion: mock ultrasonic distance in cm, set with "!distance"; negative = clear
+    controller_mode: Any  # main → all: set in controller mode (PiTFT button 17 or "!mode"), clear in voice mode
+    manual: Any  # controller → motion, vision: wheel power and servo speeds, in walle.gamepad.MANUAL_FIELDS order
+    manual_at: Any  # controller → motion, vision: time.monotonic() of its last update; stale means stop
+    rest_requests: Any  # controller → motion, vision: counts presses of "+"; servos go to rest when it changes
 
 
 def create_channels(context):
@@ -31,4 +35,8 @@ def create_channels(context):
         thinking=context.Event(),
         command_id=context.Value("i", 0),
         estop=context.Event(),
+        controller_mode=context.Event(),
+        manual=context.Array("d", 6),
+        manual_at=context.Value("d", 0.0),
+        rest_requests=context.Value("i", 0),
     )

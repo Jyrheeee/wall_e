@@ -88,7 +88,7 @@ Last updated: 2026-11-06
 ### Expected performance on Pi 4 (to verify by measurement)
 - Qwen2.5-0.5B Q4_K_M: not measured on a Pi yet. For reference, 1.5B is reported at ~6 tok/s generation and ~11 tok/s prompt processing (SpecPicks Pi 4 8GB benchmark).
 - Voice command end-to-end (release button → first sound): target ~6–10 s. Rules answer commands without the LLM. Measure LLM chat with history full, because a sliding history window is reprocessed on every turn and is not covered by the prompt cache.
-- Face tracking: ~10 fps at 320x240 with OpenCV Haar, ~0.1–0.2 s latency (no LLM involved)
+- Face tracking: ~10 fps at 320x240 with OpenCV Haar, ~0.1–0.2 s latency (no LLM involved). Measured on the robot 2026-12-09: Haar found the face in only 8% of frames (the camera looks up at people under ceiling lights), so tracking uses YuNet (`cv2.FaceDetectorYN`, 232KB model in `~/models`, 100% of 150 test frames, 32-39 ms a frame). It runs at `TRACK_FPS = 15` with one OpenCV thread: four threads at 25 fps took 2.5 cores and heated the Pi to 80 C.
 - Haar needs **OpenCV 4.x**: `cv2.CascadeClassifier` is missing from the OpenCV 5.0 Python package, so the laptop pins `opencv-python<5`.
 - SD card cannot be used as RAM: model must fit in RAM (estimate: LLM ~0.6GB + whisper ~0.2GB + OS/vision ~0.5GB = ~1.3GB)
 
@@ -104,7 +104,7 @@ Last updated: 2026-11-06
 - **System**: main.py starts 4 processes with queues/events, emergency stop, systemd auto-start, evaluation scripts
 
 ### Stretch
-- Piper TTS, YuNet face detector (instead of Haar), streaming TTS, wake word ("Hey WALL-E"), PiTFT shortcut buttons for gestures
+- Piper TTS, streaming TTS, wake word ("Hey WALL-E"), PiTFT shortcut buttons for gestures (YuNet moved to the main build on 2026-12-09)
 
 ---
 
@@ -179,11 +179,12 @@ Anything else gets a spoken reply and no movement. A narrow LLM that picks one a
 ```
 [systemd]  walle-llm.service  → llama-server (model stays loaded)
               ↑ HTTP (localhost:8080)
-[systemd]  walle.service      → main.py (Python multiprocessing, 4 processes)
+[systemd]  walle.service      → main.py (Python multiprocessing, 5 processes)
    ├─ brain      : button → record → whisper → rules / LLM → dispatch reply
    ├─ expression : body PiTFT symbols + espeak-ng speech
-   ├─ motion     : wheels + arm servos, action queue, dance, ultrasonic stop
-   └─ vision     : camera face tracking + head servos, head gestures
+   ├─ motion     : wheels + arm servos, action queue, dance, ultrasonic stop, controller-mode driving
+   ├─ vision     : camera face tracking + head servos, head gestures, controller-mode head
+   └─ controller : Switch Pro Controller (evdev): A = push-to-talk; sticks and buttons in controller mode
               ↓
 [hw/]  motor.py, servos.py (PCA9685), ultrasonic.py, audio.py, buttons.py
 ```
@@ -200,16 +201,21 @@ Anything else gets a spoken reply and no movement. A narrow LLM that picks one a
 | Channel | Direction | Content |
 |---|---|---|
 | `text_q` (Queue) | main → brain | typed text |
-| `talk` (Event) | main → brain | keyboard push-to-talk: Enter on an empty line toggles it (the GPIO button replaces it in step 9) |
+| `talk` (Event) | main, controller → brain | push-to-talk: Enter on an empty line toggles it; the controller's A button sets it while held |
 | `action_q` (Queue) | brain → motion | `(command_id, actions)` for commands only, e.g. `(7, [{"type":"turn_left","value":90}, {"type":"nod"}])` |
 | `expr_q` (Queue) | brain → expression | `{"mood":"happy","say":"Hi!"}` and state changes (`listening`, `thinking`, `idle`) |
 | `head_q` (Queue) | motion → vision; brain → vision | `(command_id, gesture)` in action order; `(None, gesture)` for the nod or head shake of a chat or math answer |
 | `thinking` (Event) | brain → vision | pause tracking during LLM inference |
 | `command_id` (Value) | brain → motion, vision | number of the newest command; motion and vision stop anything older |
 | `estop` (Event) | all | emergency stop / shutdown |
-| `ready_q` (Queue) | all → main | each process reports ready; main reads input only after all four |
+| `ready_q` (Queue) | all → main | each process reports ready; main reads input only after all five |
 | `fake_distance` (Value) | main → motion | mock ultrasonic distance, typed as `!distance 15` (`!distance` clears) |
 | `expr_q` (Queue) | motion → expression | "Whoa, something is in my way." after an obstacle stop |
+| `controller_mode` (Event) | main → all | set in controller mode (top PiTFT button 17 or `!mode`); main says "Controller mode" / "Voice mode" |
+| `manual` (Array) | controller → motion, vision | wheel power and servo speeds from the sticks and L/R/ZL/ZR (`walle.gamepad.MANUAL_FIELDS`) |
+| `manual_at` (Value) | controller → motion, vision | time of the controller's last update; after `CONTROLLER_TIMEOUT` (0.3 s) the wheels stop |
+| `rest_requests` (Value) | controller → motion, vision | counts "+" presses; servos go to rest when it changes |
+| `action_q` (Queue) | controller → motion | B/X/Y (nod, wave, dance) and minus (stop) as numbered commands, like spoken ones |
 
 - Motion runs each action list in order and waits for each head gesture's length, so "turn left and nod" keeps its order.
 - Each command gets the next `command_id`. Motion and vision stop as soon as the number moves on, so "stop" works even when sent right after another command, and it also cuts short a head gesture. Chat and math answers don't get a number: their nod or head shake goes straight to vision and never stops a drive.
@@ -252,6 +258,7 @@ walle/
 ├── stt.py               # whisper-cli wrapper, transcript cleanup, silence check
 ├── tracking.py          # face error, proportional head steps, scanning, Haar detector
 ├── animation.py         # PiTFT animation frames and timing (pure)
+├── gamepad.py           # controller mode: sticks and buttons → wheel power, servo speeds (pure)
 ├── preview_faces.py     # play the animations or save them as PNG strips
 ├── procs/
 │   ├── common.py        # logging, ready report, wait/keyframe helpers
@@ -263,7 +270,8 @@ walle/
 │   ├── motor.py  servos.py            # mock now (WALLE_MOCK)
 │   ├── display.py   # draws and plays the animated PiTFT symbols: window (laptop), framebuffer (Pi), or log (WALLE_DISPLAY)
 │   ├── audio.py     # espeak-ng speech (WALLE_SPEECH); microphone: arecord, sounddevice, file, none (WALLE_MIC_BACKEND)
-│   ├── buttons.py   # push-to-talk: keyboard now, PiTFT GPIO in step 9
+│   ├── buttons.py   # push-to-talk (talk event), mode button 17 and e-stop 27 (PiTFT GPIO)
+│   ├── gamepad.py   # Switch Pro Controller through evdev
 │   ├── camera.py    # grayscale 320x240 frames: picamera2 (Pi), OpenCV webcam (laptop), none (WALLE_CAMERA)
 │   ├── gpio.py      # loads RPi.GPIO (rpi-lgpio) in BCM mode
 │   └── ultrasonic.py # HC-SR04: mock reads fake_distance, or the real sensor

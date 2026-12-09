@@ -10,6 +10,7 @@ import time
 from typing import NamedTuple
 
 from walle import config
+from walle.gamepad import MANUAL_INDEX, is_fresh, step_angles
 from walle.hw.motor import open_motors
 from walle.hw.servos import ServoGroup
 from walle.hw.ultrasonic import open_ultrasonic
@@ -178,6 +179,65 @@ def run_plan(steps, motors, arms, send_head, should_stop, obstacle=None, sleep=t
         arms.rest()
 
 
+class ManualControl:
+    """Applies controller-mode driving and arm moves between commands.
+
+    A command (spoken, typed, or a controller gesture button) takes over the wheels and arms while
+    it runs; manual control resumes after it. The wheels stop whenever the controller process's
+    updates go stale, so a crashed or disconnected controller never leaves the robot driving.
+    """
+
+    def __init__(self, motors, arms, clock=time.monotonic):
+        self._motors = motors
+        self._arms = arms
+        self._clock = clock
+        self._active = False
+        self._rests = None
+        self._wheels = (0.0, 0.0)
+        self._last = clock()
+
+    def update(self, mode_on, values, updated_at, rest_requests):
+        now = self._clock()
+        seconds = min(now - self._last, 0.1)
+        self._last = now
+        if not mode_on:
+            if self._active:
+                self._drive(0.0, 0.0)
+                self._arms.rest()
+                self._active = False
+            self._rests = rest_requests
+            return
+        self._active = True
+        if rest_requests != self._rests:
+            if self._rests is not None:
+                self._arms.rest()
+            self._rests = rest_requests
+        if not is_fresh(updated_at, now, config.CONTROLLER_TIMEOUT):
+            self._drive(0.0, 0.0)
+            return
+        wheels = (values[MANUAL_INDEX["left"]], values[MANUAL_INDEX["right"]])
+        if self._reverses(wheels):
+            # Like the teammate's code: stop for a tick before reversing a wheel.
+            wheels = (0.0, 0.0)
+        self._drive(*wheels)
+        speeds = {name: values[MANUAL_INDEX[name]] for name in config.ARM_SERVOS}
+        moved = step_angles(self._arms.angles, speeds, seconds)
+        if moved:
+            self._arms.move(moved, quiet=True)
+
+    def _reverses(self, wheels):
+        return any(old * new < 0 for old, new in zip(self._wheels, wheels))
+
+    def _drive(self, left, right):
+        self._wheels = (left, right)
+        self._motors.drive(left, right)
+
+    def after_command(self):
+        """A command just ran and left the wheels stopped."""
+        self._wheels = (0.0, 0.0)
+        self._last = self._clock()
+
+
 def latest_command(message, get_next, latest_id, stopped):
     """Skip commands that were replaced before they started.
 
@@ -203,10 +263,13 @@ def run(channels):
         arms.rest()
         sensor = open_ultrasonic(channels)
         obstacle = ObstacleGuard(sensor)
+        manual = ManualControl(motors, arms)
         report_ready(channels, "motion")
         while not channels.estop.is_set():
             message = get_message(channels.action_q)
             if message is None:
+                manual.update(channels.controller_mode.is_set(), channels.manual[:],
+                              channels.manual_at.value, channels.rest_requests.value)
                 continue
             command, actions = latest_command(
                 message, lambda: get_message(channels.action_q), lambda: channels.command_id.value,
@@ -226,6 +289,7 @@ def run(channels):
             elif result == BLOCKED:
                 log.info("stopped for an obstacle at %.0f cm", obstacle.distance)
                 channels.expr_q.put({"say": OBSTACLE_SAY, "mood": "curious"})
+            manual.after_command()
     finally:
         for device in (motors, arms, sensor):
             if device is not None:

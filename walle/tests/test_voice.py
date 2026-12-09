@@ -8,7 +8,7 @@ import pytest
 
 from walle import config, stt
 from walle.hw.audio import ArecordMicrophone, FileMicrophone
-from walle.hw.buttons import KeyboardButton
+from walle.hw.buttons import TalkButton
 from walle.procs.brain import CONFUSED_MOOD, NOT_HEARD_SAY, PressDetector, handle_voice, record_while_pressed, transcribe_speech
 from walle.stt import WhisperTranscriber, audio_rms, clean_transcript, is_speech, speech_rms
 
@@ -213,7 +213,7 @@ def test_record_stops_when_the_button_is_released():
             talk.clear()
 
     microphone = FakeMicrophone(tone(0.3))
-    audio = record_while_pressed(KeyboardButton(talk), microphone, lambda: False, max_seconds=8, sleep=sleep, clock=clock)
+    audio = record_while_pressed(TalkButton(talk), microphone, lambda: False, max_seconds=8, sleep=sleep, clock=clock)
     assert audio == tone(0.3)
     assert not microphone.recording
     assert clock.now == pytest.approx(5 * config.TICK_SECONDS)
@@ -224,7 +224,7 @@ def test_record_stops_at_the_time_limit_and_releases_the_button():
     talk.set()
     clock = FakeClock()
     microphone = FakeMicrophone(tone(0.3))
-    record_while_pressed(KeyboardButton(talk), microphone, lambda: False, max_seconds=1, sleep=clock.sleep, clock=clock)
+    record_while_pressed(TalkButton(talk), microphone, lambda: False, max_seconds=1, sleep=clock.sleep, clock=clock)
     assert clock.now == pytest.approx(1, abs=config.TICK_SECONDS)
     assert not talk.is_set()
 
@@ -241,14 +241,14 @@ def test_record_still_releases_the_button_when_the_mic_fails():
     talk = threading.Event()
     talk.set()
     with pytest.raises(OSError):
-        record_while_pressed(KeyboardButton(talk), BrokenMicrophone(), lambda: False)
+        record_while_pressed(TalkButton(talk), BrokenMicrophone(), lambda: False)
     assert not talk.is_set()
 
 
 def test_voice_turn_survives_a_broken_microphone():
     talk = threading.Event()
     expressions = []
-    voice = (KeyboardButton(talk), BrokenMicrophone(), FakeTranscriber("Stop."))
+    voice = (TalkButton(talk), BrokenMicrophone(), FakeTranscriber("Stop."))
     reply = handle_voice(voice, FakeBrain(), expressions.append, print, print, threading.Event(), lambda: False)
     assert reply is None
     assert expressions[-2:] == [{"say": NOT_HEARD_SAY, "mood": CONFUSED_MOOD}, {"state": "idle"}]
@@ -294,7 +294,7 @@ def test_record_stops_on_emergency_stop():
     talk = threading.Event()
     talk.set()
     clock = FakeClock()
-    record_while_pressed(KeyboardButton(talk), FakeMicrophone(b""), lambda: True, sleep=clock.sleep, clock=clock)
+    record_while_pressed(TalkButton(talk), FakeMicrophone(b""), lambda: True, sleep=clock.sleep, clock=clock)
     assert clock.now == 0
 
 
@@ -335,7 +335,7 @@ class FakeBrain:
 def voice_turn(audio, text):
     talk = threading.Event()
     talk.set()
-    voice = (KeyboardButton(talk), FakeMicrophone(audio), FakeTranscriber(text))
+    voice = (TalkButton(talk), FakeMicrophone(audio), FakeTranscriber(text))
     expressions, actions = [], []
     # The button is released at once, as if the user let go immediately.
     talk.clear()

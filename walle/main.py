@@ -1,7 +1,8 @@
 """Start the robot: python -m walle.main
 
 Type a command and press Enter, or press Enter on an empty line to start talking and again
-to stop (keyboard push-to-talk). Type "quit" or press Ctrl+C for an emergency stop and exit.
+to stop (keyboard push-to-talk). "!mode" switches between voice and controller mode, like the
+top PiTFT button. Type "quit" or press Ctrl+C for an emergency stop and exit.
 
 Under systemd there is no keyboard: the robot runs until the e-stop button, SIGTERM
 (systemctl stop), or a crashed process sets estop.
@@ -17,14 +18,17 @@ import time
 
 from walle import config
 from walle.channels import create_channels
-from walle.hw.buttons import open_estop_button
+from walle.hw.buttons import open_estop_button, open_mode_button
 from walle.hw.servos import init_board
-from walle.procs import brain, expression, motion, vision
+from walle.procs import brain, controller, expression, motion, vision
 from walle.procs.common import setup_logging
 
 log = logging.getLogger("walle.main")
 
-PROCESSES = {"brain": brain.run, "expression": expression.run, "motion": motion.run, "vision": vision.run}
+PROCESSES = {
+    "brain": brain.run, "expression": expression.run, "motion": motion.run, "vision": vision.run,
+    "controller": controller.run,
+}
 QUIT_WORDS = frozenset({"q", "quit", "exit", "estop"})
 JOIN_SECONDS = 5
 READY_SECONDS = 60
@@ -80,9 +84,23 @@ def toggle_talk(talk, talking):
     return talking
 
 
+def toggle_mode(channels):
+    """Switch between voice mode and controller mode, and say which one is on. Returns its name."""
+    if channels.controller_mode.is_set():
+        channels.controller_mode.clear()
+        mode = "voice"
+    else:
+        channels.controller_mode.set()
+        mode = "controller"
+    log.info("%s mode", mode)
+    channels.expr_q.put({"say": config.MODE_SAY[mode]})
+    return mode
+
+
 def _read_keyboard(channels):
     """Read typed commands until "quit" (which sets estop) or the end of input (which doesn't)."""
-    print('Type a command, press Enter on an empty line to start or stop talking, or type "quit".', flush=True)
+    print('Type a command, press Enter on an empty line to start or stop talking, "!mode" to switch '
+          'modes, or type "quit".', flush=True)
     talking = False
     while not channels.estop.is_set():
         line = sys.stdin.readline()
@@ -99,6 +117,9 @@ def _read_keyboard(channels):
             continue
         if text.startswith("!distance"):
             _set_fake_distance(channels, text)
+            continue
+        if text.lower() == "!mode":
+            toggle_mode(channels)
             continue
         channels.text_q.put(text)
 
@@ -144,13 +165,14 @@ def main():
     crashed = threading.Event()
     threading.Thread(target=_watch_processes, args=(processes, channels.estop, crashed), daemon=True).start()
 
-    estop_button = None
+    estop_button = mode_button = None
     failed_to_start = False
     try:
         ready = _wait_until_ready(channels)
         failed_to_start = not ready and not channels.estop.is_set()
         if ready:
             estop_button = open_estop_button(channels.estop)
+            mode_button = open_mode_button(lambda: toggle_mode(channels))
             threading.Thread(target=_read_keyboard, args=(channels,), daemon=True).start()
             # Poll instead of estop.wait(): a process killed while waiting on a shared Event
             # makes every later estop.set() in the other processes hang.
@@ -159,10 +181,15 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        # A second Ctrl+C or SIGTERM must not cut the shutdown short: the children would be left
+        # without stopping their motors or turning off the servo pulses.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         log.info("emergency stop")
         _shutdown(processes, channels)
-        if estop_button is not None:
-            estop_button.close()
+        for button in (estop_button, mode_button):
+            if button is not None:
+                button.close()
     log.info("all processes stopped")
     return 1 if crashed.is_set() or failed_to_start else 0
 

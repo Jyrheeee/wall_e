@@ -51,6 +51,7 @@ class Robot:
                 "WALLE_SPEECH": "log",
                 "WALLE_MIC_BACKEND": "none",
                 "WALLE_CAMERA": "none",
+                "WALLE_CONTROLLER": "none",
                 "PYTHONUNBUFFERED": "1",
                 "PYTHONIOENCODING": "utf-8",
                 **env,
@@ -74,7 +75,7 @@ class Robot:
         assert wait_for(self.lines, text, timeout), "".join(self.lines)
 
     def wait_until_ready(self):
-        for name in ("brain", "motion", "vision", "expression"):
+        for name in ("brain", "motion", "vision", "expression", "controller"):
             self.expect(f"{name} ready", 30)
 
     def quit(self):
@@ -90,7 +91,7 @@ class Robot:
 
 
 def assert_clean_shutdown(output):
-    for name in ("brain", "motion", "vision", "expression"):
+    for name in ("brain", "motion", "vision", "expression", "controller"):
         assert f"{name} stopped" in output
     wheel_lines = [line for line in output.splitlines() if "wheels left=" in line]
     assert wheel_lines[-1].endswith("wheels left=+0.00 right=+0.00")
@@ -125,6 +126,12 @@ def test_command_flows_through_all_processes_and_estop_stops_them():
     robot.send("turn left and dance")
     robot.expect(f"wheels left=-{SPEED} right=+{SPEED}", 15)
     robot.expect("running ['turn_left', 'dance']", 5)
+
+    # "!mode" switches modes and says so; spoken and typed commands still work in controller mode.
+    robot.send("!mode")
+    robot.expect("say 'Controller mode'", 5)
+    robot.send("!mode")
+    robot.expect("say 'Voice mode'", 5)
 
     output = robot.quit()
     assert "actions stopped early" in output
@@ -193,3 +200,22 @@ def test_spoken_command_flows_from_push_to_talk_to_motion(tmp_path):
     (voice_line,) = [line for line in output.splitlines() if "voice: recorded" in line]
     assert "nod your head" in voice_line.lower(), voice_line
     assert_clean_shutdown(output)
+
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")
+def test_repeated_sigterm_still_shuts_down_cleanly():
+    import signal
+
+    robot = Robot()
+    try:
+        robot.wait_until_ready()
+        robot.process.send_signal(signal.SIGTERM)
+        time.sleep(0.05)
+        robot.process.send_signal(signal.SIGTERM)  # a second one arrives during the shutdown
+        assert robot.process.wait(timeout=30) == 0
+    finally:
+        if robot.process.poll() is None:
+            robot.process.kill()
+    robot._reader.join(timeout=5)
+    assert_clean_shutdown("".join(robot.lines))

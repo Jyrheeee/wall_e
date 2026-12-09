@@ -9,6 +9,8 @@ LLM_MODEL="qwen2.5-0.5b-instruct-q4_k_m.gguf"
 LLM_URL="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/$LLM_MODEL"
 WHISPER_MODEL="ggml-tiny.en.bin"
 WHISPER_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$WHISPER_MODEL"
+FACE_MODEL="face_detection_yunet_2023mar.onnx"
+FACE_URL="https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/$FACE_MODEL"
 
 step() { printf '\n==> %s\n' "$1"; }
 
@@ -49,6 +51,7 @@ step "Models"
 mkdir -p "$MODELS"
 download "$LLM_URL" "$MODELS/$LLM_MODEL"
 download "$WHISPER_URL" "$MODELS/$WHISPER_MODEL"
+download "$FACE_URL" "$MODELS/$FACE_MODEL"
 
 step "systemd services (installed, not enabled)"
 # The unit files are written for user pi with the repo at /home/pi/wall_e; fill in the real ones.
