@@ -60,7 +60,17 @@ Checked on the robot 2026-11-30, starting from the teammate's test code (`driver
 | HC-SR04 | Not used (no free pins); motion always uses the mock sensor |
 | Switch Pro Controller | Paired over Bluetooth (press HOME to reconnect after a reboot). Controller mode built 2026-12-09 (`walle/procs/controller.py`). Mapping checked: A/B/X/Y, L/R (BTN_TL/TR, arms up), ZL/ZR (BTN_TL2/TR2, arms down), minus, plus, sticks (up reads negative). Sticks, gestures, mode switching, and A push-to-talk all reached motion and vision. The Bluetooth link dropped twice after 10-14 minutes (kernel logs dropped reports all the time); the controller process reconnects when HOME is pressed. Whether the wheels actually turned was not confirmed (motor battery?) |
 
-- pigpiod isn't a service yet: after every reboot the user runs `sudo pigpiod` (needed for servos).
+- After a boot, the user starts the robot with `bash ~/wall_e/deploy/start_robot.sh`: it sets PCM 90%,
+  runs `sudo pigpiod` and `sudo systemctl start walle-llm`, detaches the console from the PiTFT,
+  and runs `walle.main` with `WALLE_MOCK=ultrasonic`. pigpiod isn't a service yet.
+- 2026-12-09 evening, open problem: the servos stopped moving although the Pi sends correct pulses
+  on all four pins (pin levels sampled at 4-10% duty, matching the commanded widths). Check the
+  servo battery voltage and the shared GND first. Motors turned in place only in short bursts on
+  the floor while the log showed steady commands: likely battery or floor friction.
+- Chat history is off (`LLM_HISTORY_TURNS = 0`): two misheard commands answered "I'm sorry, I
+  didn't understand." made the model answer "Do you like music?" with "I don't know.".
+- Heat: after about an hour of everything running, the Pi hit 83.7 C and throttled (whisper 9 s,
+  chat 11-13 s instead of 6.5 s and 5 s).
 - Heat: the Pi reached 80 C during tracking with 4 OpenCV threads and has hit its soft temperature
   limit (`vcgencmd get_throttled` 0x80000). A fan and heatsink are strongly recommended before the demo.
 - Every GPIO pin is in use (list at the top of the GPIO section in `walle/config.py`).

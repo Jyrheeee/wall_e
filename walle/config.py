@@ -141,7 +141,11 @@ LLM_TIMEOUT_S = 30
 LLM_TEMPERATURE = 0
 LLM_CHAT_MAX_TOKENS = 48
 LLM_MATH_MAX_TOKENS = 30
-LLM_HISTORY_TURNS = 2
+# Earlier chat turns sent with each question. 0 since 2026-12-09: on the robot, two misheard
+# commands answered "I'm sorry, I didn't understand." made the 0.5B model answer the next
+# question ("Do you like music?") with "I don't know." too; without history it said "Yes, I love
+# music!" and answered faster (12.9 s instead of 19.7 s while the Pi was throttling).
+LLM_HISTORY_TURNS = 0
 
 # How often loops check for an emergency stop or a new command.
 TICK_SECONDS = 0.05

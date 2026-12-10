@@ -142,8 +142,9 @@ class WalleBrain:
         if parsed is None:
             return fallback_reply()
         reply, model_turn = parsed
-        self._history.append((text, model_turn))
-        del self._history[:-config.LLM_HISTORY_TURNS]
+        if config.LLM_HISTORY_TURNS > 0:  # (history[:-0] would keep everything)
+            self._history.append((text, model_turn))
+            del self._history[:-config.LLM_HISTORY_TURNS]
         return reply
 
     def _complete(self, prompt, grammar, max_tokens):

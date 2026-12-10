@@ -18,7 +18,7 @@ llama-server -m models\qwen2.5-0.5b-instruct-q4_k_m.gguf -ngl 0 -t 4 -c 1024 -np
 
 Environment variables: `WALLE_MOCK` (`all` by default, `none`, or a list of `motors`, `servos`, `buttons`, `ultrasonic`), `WALLE_DISPLAY` (`window`, `framebuffer`, `log`), `WALLE_SPEECH` (`espeak`, `log`), `WALLE_SPEAKER` (ALSA device), `WALLE_MIC_BACKEND` (`arecord`, `sounddevice`, `file`, `none`), `WALLE_MIC` (ALSA device), `WALLE_MIC_FILE` (WAV for `file`), `WALLE_CAMERA` (`picamera2`, `opencv`, `none`), `WALLE_CONTROLLER` (`evdev` on Linux, `none`). Tests use `log` and `none` so they run without a window, sound, microphone, camera, or controller. In `walle.main`, `!mode` switches between voice and controller mode (the top PiTFT button does the same on the robot).
 
-On the Pi: `bash deploy/setup_pi.sh`, then `python3 -m walle.main` or the systemd services in `deploy/`. The Pi uses the system Python with apt packages (no venv), because picamera2 and OpenCV come from apt.
+On the Pi: `bash deploy/setup_pi.sh` once. After each boot, `bash deploy/start_robot.sh` sets the speaker volume, starts pigpiod and the LLM service (asks for the sudo password), and runs the robot with every wired part; or use the systemd services in `deploy/`. The Pi uses the system Python with apt packages (no venv), because picamera2 and OpenCV come from apt.
 
 Laptop downloads (not in git): whisper.cpp Windows binaries in `tools/whisper/` (release b5907, `whisper-bin-x64.zip`) and `models/ggml-tiny.en.bin`.
 

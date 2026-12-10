@@ -168,6 +168,7 @@ def test_parse_chat_output_shakes_head_when_unsure(say):
 
 
 def test_history_keeps_only_the_latest_chat_turns(monkeypatch):
+    monkeypatch.setattr(config, "LLM_HISTORY_TURNS", 2)
     server = FakeServer(
         monkeypatch, chat_output("One"), chat_output("Two"), chat_output("Three"), chat_output("Four")
     )
@@ -194,6 +195,16 @@ def test_history_skips_failures_commands_and_math(monkeypatch):
     assert "broken request" not in prompt
     assert "3 apples" not in prompt
     assert "stop" not in prompt
+
+
+def test_no_history_sends_each_question_alone(monkeypatch):
+    monkeypatch.setattr(config, "LLM_HISTORY_TURNS", 0)
+    server = FakeServer(monkeypatch, chat_output("One"), chat_output("Two"), chat_output("Three"))
+    brain = WalleBrain()
+    for text in ["alpha", "bravo", "charlie"]:
+        brain.ask(text)
+    prompt = server.requests[-1]["json"]["prompt"]
+    assert "alpha" not in prompt and "bravo" not in prompt and "charlie" in prompt
 
 
 def test_clear_history(monkeypatch):
